@@ -1,13 +1,16 @@
+/// <reference types="vite/client" />
 import { useEffect, useMemo, useState } from 'react'
 
+const API_BASE = (import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8000').replace(/\/+$/, '')
+
 const LIVE_MODELS = [
-  { id: 'ecmwf_ifs025', name: 'ECMWF IFS', kind: 'Global NWP', color: '#c9b99a', prior: 1.1 },
-  { id: 'ecmwf_aifs025_single', name: 'ECMWF AIFS', kind: 'AI / ML', color: '#78d0c3', prior: 1.15 },
-  { id: 'gfs_seamless', name: 'GFS', kind: 'Global NWP', color: '#8b95a1', prior: 0.9 },
-  { id: 'icon_seamless', name: 'ICON', kind: 'Global NWP', color: '#9fb4d9', prior: 1 },
-  { id: 'ukmo_seamless', name: 'UKMO · NCUM', kind: 'Unified Model', color: '#b69fd1', prior: 1.05 },
-  { id: 'jma_seamless', name: 'JMA', kind: 'Global NWP', color: '#7fbf6a', prior: 0.9 },
-]
+  { id: 'ecmwf_ifs025', name: 'ECMWF IFS', kind: 'Global NWP', color: '#c9b99a' },
+  { id: 'ecmwf_aifs025_single', name: 'ECMWF AIFS', kind: 'AI / ML', color: '#78d0c3' },
+  { id: 'gfs_seamless', name: 'GFS', kind: 'Global NWP', color: '#8b95a1' },
+  { id: 'icon_seamless', name: 'ICON', kind: 'Global NWP', color: '#9fb4d9' },
+  { id: 'ukmo_seamless', name: 'UKMO · NCUM', kind: 'Unified Model', color: '#b69fd1' },
+  { id: 'jma_seamless', name: 'JMA', kind: 'Global NWP', color: '#7fbf6a' },
+] as const
 
 const VARS = {
   rain: { key: 'precipitation_sum', label: 'Rainfall', unit: 'mm' },
@@ -16,8 +19,72 @@ const VARS = {
 } as const
 type VarKey = keyof typeof VARS
 
-type Place = { name: string; admin1?: string; country?: string; latitude: number; longitude: number }
-type Series = Record<VarKey, (number | null)[][]> // [model][day]
+type Place = {
+  name: string
+  admin1?: string | null
+  country?: string | null
+  country_code?: string | null
+  timezone?: string | null
+  latitude: number
+  longitude: number
+}
+
+type GeocodeApiResponse = {
+  query: string
+  count: number
+  results: Place[]
+}
+
+type DailyBlendedPoint = {
+  date: string
+  blended: number | null
+  lower: number | null
+  upper: number | null
+  spread: number | null
+  available_models: number
+}
+
+type VariableForecastApi = {
+  variable: { id: string; api_key: string; label: string; unit: string }
+  weights: Record<string, number>
+  models: Record<string, (number | null)[]>
+  blended: DailyBlendedPoint[]
+}
+
+type ForecastApiResponse = {
+  latitude: number
+  longitude: number
+  elevation: number | null
+  timezone: string | null
+  retrieved_at: string
+  forecast_days: number
+  dates: string[]
+  blending_method: string
+  variables: Record<VarKey, VariableForecastApi>
+}
+
+class ApiHttpError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'ApiHttpError'
+  }
+}
+
+async function extractErrorDetail(response: Response): Promise<string> {
+  try {
+    const body = (await response.json()) as { detail?: unknown }
+    if (typeof body?.detail === 'string' && body.detail.trim()) return body.detail
+    if (Array.isArray(body?.detail) && body.detail.length > 0) {
+      const messages = body.detail
+        .map((item) => (typeof item === 'object' && item !== null && 'msg' in item && typeof item.msg === 'string' ? item.msg : null))
+        .filter((msg): msg is string => Boolean(msg))
+      if (messages.length > 0) return messages.join('; ')
+    }
+  } catch {
+    // Fall back to HTTP status message if upstream error body is not JSON.
+  }
+  return `Forecast service returned an error (HTTP ${response.status}).`
+}
 
 const PRESETS: Place[] = [
   { name: 'Guwahati', admin1: 'Assam', country: 'India', latitude: 26.18, longitude: 91.75 },
@@ -27,39 +94,45 @@ const PRESETS: Place[] = [
   { name: 'Bhubaneswar', admin1: 'Odisha', country: 'India', latitude: 20.3, longitude: 85.82 },
 ]
 
-const median = (a: number[]) => { const s = [...a].sort((x, y) => x - y); const m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2 }
-
-// Consensus weighting: models that stay close to the ensemble median earn trust, scaled by a skill prior.
-function blend(rows: (number | null)[][]) {
-  const days = rows[0]?.length ?? 0
-  const err = LIVE_MODELS.map(() => [] as number[])
-  for (let d = 0; d < days; d++) {
-    const vals = rows.map((r) => r[d]).filter((v): v is number => v != null)
-    if (vals.length < 2) continue
-    const med = median(vals)
-    const scale = Math.max(median(vals.map((v) => Math.abs(v - med))), 0.5)
-    rows.forEach((r, i) => r[d] != null && err[i].push(Math.abs(r[d]! - med) / scale))
-  }
-  const raw = LIVE_MODELS.map((m, i) => (err[i].length ? m.prior / (0.4 + err[i].reduce((a, b) => a + b, 0) / err[i].length) : 0))
-  const t = raw.reduce((a, b) => a + b, 0) || 1
-  const w = raw.map((r) => r / t)
-  const series = Array.from({ length: days }, (_, d) => {
-    let s = 0, ws = 0
-    rows.forEach((r, i) => { if (r[d] != null) { s += r[d]! * w[i]; ws += w[i] } })
-    const vals = rows.map((r) => r[d]).filter((v): v is number => v != null)
-    return { v: ws ? s / ws : 0, lo: Math.min(...vals), hi: Math.max(...vals) }
-  })
-  return { w, series }
-}
-
-function Chart({ rows, series, unit, labels }: { rows: (number | null)[][]; series: { v: number; lo: number; hi: number }[]; unit: string; labels: string[] }) {
+function Chart({ rows, series, unit, labels }: { rows: (number | null)[][]; series: DailyBlendedPoint[]; unit: string; labels: string[] }) {
   const W = 720, H = 280, P = { l: 40, r: 16, t: 16, b: 32 }
-  const all = rows.flat().filter((v): v is number => v != null)
-  const lo = Math.min(0, ...all), hi = Math.max(...all, 1) * 1.1
+  const all = [
+    ...rows.flat(),
+    ...series.map((s) => s.blended),
+    ...series.map((s) => s.lower),
+    ...series.map((s) => s.upper),
+  ].filter((v): v is number => v != null)
+  const lo = all.length ? Math.min(0, ...all) : 0
+  const hi = Math.max(all.length ? Math.max(...all) : 1, 1) * 1.1
   const x = (d: number) => P.l + (d / Math.max(series.length - 1, 1)) * (W - P.l - P.r)
   const y = (v: number) => P.t + (1 - (v - lo) / (hi - lo)) * (H - P.t - P.b)
   const path = (pts: (number | null)[]) => pts.map((v, d) => (v == null ? '' : `${d && pts[d - 1] != null ? 'L' : 'M'}${x(d)},${y(v)}`)).join('')
-  const band = series.map((s, d) => `${d ? 'L' : 'M'}${x(d)},${y(s.hi)}`).join('') + [...series].reverse().map((s, i) => `L${x(series.length - 1 - i)},${y(s.lo)}`).join('') + 'Z'
+
+  // Build shaded model-spread band across contiguous non-null segments so null days never inject NaN.
+  const bandSegments: string[] = []
+  let segment: { d: number; lo: number; hi: number }[] = []
+  const flushSegment = () => {
+    if (segment.length === 0) return
+    if (segment.length === 1) {
+      const p = segment[0]
+      bandSegments.push(`M${x(p.d)},${y(p.hi)}L${x(p.d)},${y(p.lo)}Z`)
+    } else {
+      const top = segment.map((p, idx) => `${idx ? 'L' : 'M'}${x(p.d)},${y(p.hi)}`).join('')
+      const bot = [...segment].reverse().map((p) => `L${x(p.d)},${y(p.lo)}`).join('')
+      bandSegments.push(`${top}${bot}Z`)
+    }
+    segment = []
+  }
+  series.forEach((s, d) => {
+    if (s.lower != null && s.upper != null) {
+      segment.push({ d, lo: s.lower, hi: s.upper })
+    } else {
+      flushSegment()
+    }
+  })
+  flushSegment()
+  const band = bandSegments.join(' ')
+
   const ticks = Array.from({ length: 5 }, (_, i) => lo + ((hi - lo) * i) / 4)
   return (
     <svg viewBox={`0 0 ${W} ${H}`} className="h-auto w-full" role="img" aria-label={`7-day multi-model forecast in ${unit}`}>
@@ -69,12 +142,14 @@ function Chart({ rows, series, unit, labels }: { rows: (number | null)[][]; seri
           <text x={P.l - 8} y={y(t) + 3} textAnchor="end" className="fill-faint font-mono text-[10px]">{Math.round(t)}</text>
         </g>
       ))}
-      <path d={band} fill="var(--saffron)" opacity="0.1" />
+      {band && <path d={band} fill="var(--saffron)" opacity="0.1" />}
       {rows.map((r, i) => <path key={i} d={path(r)} fill="none" stroke={LIVE_MODELS[i].color} strokeWidth="1.25" opacity="0.6" />)}
-      <path d={path(series.map((s) => s.v))} fill="none" stroke="var(--saffron)" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
+      <path d={path(series.map((s) => s.blended))} fill="none" stroke="var(--saffron)" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
       {series.map((s, d) => (
         <g key={d}>
-          <circle cx={x(d)} cy={y(s.v)} r="4" fill="var(--ink)" stroke="var(--saffron)" strokeWidth="2" />
+          {s.blended != null && (
+            <circle cx={x(d)} cy={y(s.blended)} r="4" fill="var(--ink)" stroke="var(--saffron)" strokeWidth="2" />
+          )}
           <text x={x(d)} y={H - 10} textAnchor="middle" className="fill-dim font-mono text-[10px]">{labels[d]}</text>
         </g>
       ))}
@@ -86,16 +161,24 @@ export function Analysis() {
   const [place, setPlace] = useState<Place>(PRESETS[0])
   const [q, setQ] = useState('')
   const [hits, setHits] = useState<Place[]>([])
-  const [data, setData] = useState<{ time: string[]; s: Series; elev: number } | null>(null)
+  const [data, setData] = useState<ForecastApiResponse | null>(null)
   const [state, setState] = useState<'loading' | 'ok' | 'error'>('loading')
+  const [errorMessage, setErrorMessage] = useState<string | null>(null)
   const [v, setV] = useState<VarKey>('rain')
 
   useEffect(() => {
     if (q.trim().length < 2) return setHits([])
     const c = new AbortController()
     const t = setTimeout(() => {
-      fetch(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(q)}&count=6&language=en`, { signal: c.signal })
-        .then((r) => r.json()).then((j) => setHits(j.results ?? [])).catch(() => {})
+      fetch(`${API_BASE}/api/v1/weather/geocode?name=${encodeURIComponent(q)}&count=6&language=en`, { signal: c.signal })
+        .then((r) => {
+          if (!r.ok) throw new Error()
+          return r.json() as Promise<GeocodeApiResponse>
+        })
+        .then((j) => setHits(j.results ?? []))
+        .catch(() => {
+          if (!c.signal.aborted) setHits([])
+        })
     }, 250)
     return () => { clearTimeout(t); c.abort() }
   }, [q])
@@ -103,58 +186,129 @@ export function Analysis() {
   useEffect(() => {
     const c = new AbortController()
     setState('loading')
-    const url = `https://api.open-meteo.com/v1/forecast?latitude=${place.latitude}&longitude=${place.longitude}&daily=${Object.values(VARS).map((x) => x.key).join(',')}&models=${LIVE_MODELS.map((m) => m.id).join(',')}&timezone=auto&forecast_days=7`
+    setErrorMessage(null)
+    const url = `${API_BASE}/api/v1/weather/forecast?latitude=${place.latitude}&longitude=${place.longitude}&forecast_days=7`
     fetch(url, { signal: c.signal })
-      .then((r) => { if (!r.ok) throw new Error(); return r.json() })
+      .then(async (r) => {
+        if (!r.ok) throw new ApiHttpError(await extractErrorDetail(r))
+        return (await r.json()) as ForecastApiResponse
+      })
       .then((j) => {
-        const s = {} as Series
-        for (const k of Object.keys(VARS) as VarKey[]) s[k] = LIVE_MODELS.map((m) => j.daily[`${VARS[k].key}_${m.id}`] ?? j.daily.time.map(() => null))
-        setData({ time: j.daily.time, s, elev: j.elevation })
+        setData(j)
         setState('ok')
       })
-      .catch((e) => e.name !== 'AbortError' && setState('error'))
+      .catch((e: unknown) => {
+        if (e instanceof Error && e.name === 'AbortError') return
+        setData(null)
+        setErrorMessage(
+          e instanceof ApiHttpError
+            ? e.message
+            : "Couldn't reach the forecast service. Check your connection and try another location."
+        )
+        setState('error')
+      })
     return () => c.abort()
   }, [place])
 
-  const res = useMemo(() => {
-    if (!data) return null
-    const out = {} as Record<VarKey, ReturnType<typeof blend>>
-    for (const k of Object.keys(VARS) as VarKey[]) out[k] = blend(data.s[k])
-    return out
-  }, [data])
-
-  const labels = data?.time.map((t) => new Date(t).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric' })) ?? []
+  const labels = useMemo(
+    () =>
+      data?.dates.map((t) =>
+        (t.includes('T') ? new Date(t) : new Date(`${t}T00:00:00`)).toLocaleDateString('en-IN', {
+          weekday: 'short',
+          day: 'numeric',
+        })
+      ) ?? [],
+    [data]
+  )
 
   const insights = useMemo(() => {
-    if (!res || !data) return null
-    const rain = res.rain.series, temp = res.temp.series, wind = res.wind.series
-    const total = rain.reduce((a, s) => a + s.v, 0)
-    const peak = rain.reduce((b, s, i) => (s.v > rain[b].v ? i : b), 0)
-    const tmax = Math.max(...temp.map((s) => s.v))
-    const wmax = Math.max(...wind.map((s) => s.v))
-    const cur = res[v].series
-    const spread = cur.reduce((a, s) => a + (s.hi - s.lo), 0) / cur.length
-    const ref = Math.max(cur.reduce((a, s) => a + Math.abs(s.v), 0) / cur.length, v === 'rain' ? 5 : 1)
-    const agree = Math.max(5, Math.min(99, Math.round(100 - (spread / ref) * (v === 'rain' ? 25 : 60))))
+    if (!data) return null
+    const rain = data.variables.rain.blended
+    const temp = data.variables.temp.blended
+    const wind = data.variables.wind.blended
+    const rainModels = data.variables.rain.models
+
+    const validRain = rain.map((s, i) => ({ s, i })).filter(({ s }) => s.blended != null)
+    const total = validRain.length ? validRain.reduce((a, { s }) => a + s.blended!, 0) : null
+    const peak = validRain.length
+      ? validRain.reduce((best, entry) => (entry.s.blended! > rain[best].blended! ? entry.i : best), validRain[0].i)
+      : null
+
+    const validTemps = temp.map((s) => s.blended).filter((x): x is number => x != null)
+    const tmax = validTemps.length ? Math.max(...validTemps) : null
+
+    const validWinds = wind.map((s) => s.blended).filter((x): x is number => x != null)
+    const wmax = validWinds.length ? Math.max(...validWinds) : null
+
+    const cur = data.variables[v].blended
+    const validCur = cur.filter((s) => s.blended != null && s.lower != null && s.upper != null)
+    let agree: number | null = null
+    if (validCur.length > 0) {
+      const spread = validCur.reduce((a, s) => a + (s.spread ?? s.upper! - s.lower!), 0) / validCur.length
+      const ref = Math.max(validCur.reduce((a, s) => a + Math.abs(s.blended!), 0) / validCur.length, v === 'rain' ? 5 : 1)
+      agree = Math.max(5, Math.min(99, Math.round(100 - (spread / ref) * (v === 'rain' ? 25 : 60))))
+    }
+
     // IMD operational thresholds
     const alerts: { level: string; color: string; text: string }[] = []
     rain.forEach((s, i) => {
-      if (s.v >= 115.6) alerts.push({ level: 'Red', color: 'var(--color-storm)', text: `Very heavy rainfall · ${s.v.toFixed(0)} mm on ${labels[i]}` })
-      else if (s.v >= 64.5) alerts.push({ level: 'Orange', color: 'var(--saffron)', text: `Heavy rainfall · ${s.v.toFixed(0)} mm on ${labels[i]}` })
-      else if (s.hi >= 64.5) alerts.push({ level: 'Watch', color: '#d8c35a', text: `Heavy rain possible on ${labels[i]} — ${data.s.rain.filter((r) => (r[i] ?? 0) >= 64.5).length} model(s) exceed 64.5 mm` })
+      if (s.blended != null && s.blended >= 115.6) {
+        alerts.push({ level: 'Red', color: 'var(--color-storm)', text: `Very heavy rainfall · ${s.blended.toFixed(0)} mm on ${labels[i]}` })
+      } else if (s.blended != null && s.blended >= 64.5) {
+        alerts.push({ level: 'Orange', color: 'var(--saffron)', text: `Heavy rainfall · ${s.blended.toFixed(0)} mm on ${labels[i]}` })
+      } else if (s.upper != null && s.upper >= 64.5) {
+        const exceeding = LIVE_MODELS.filter((m) => {
+          const val = rainModels[m.id]?.[i]
+          return val != null && val >= 64.5
+        }).length
+        alerts.push({ level: 'Watch', color: '#d8c35a', text: `Heavy rain possible on ${labels[i]} — ${exceeding} model(s) exceed 64.5 mm` })
+      }
     })
-    temp.forEach((s, i) => { if (s.v >= 40) alerts.push({ level: s.v >= 45 ? 'Red' : 'Orange', color: s.v >= 45 ? 'var(--color-storm)' : 'var(--saffron)', text: `Heat-wave conditions · ${s.v.toFixed(1)}°C on ${labels[i]}` }) })
-    wind.forEach((s, i) => { if (s.v >= 62) alerts.push({ level: 'Orange', color: 'var(--saffron)', text: `Gale-force winds · ${s.v.toFixed(0)} km/h on ${labels[i]}` }) })
-    const wetDays = rain.filter((s) => s.v >= 2.5).length
-    const summary = total < 5
-      ? `A largely dry week, with ${total.toFixed(1)} mm expected in total. Highs peak near ${tmax.toFixed(0)}°C.`
-      : `${wetDays} rainy day${wetDays === 1 ? '' : 's'} ahead (IMD ≥ 2.5 mm), ${total.toFixed(0)} mm in total, heaviest on ${labels[peak]} at ${rain[peak].v.toFixed(0)} mm. Highs up to ${tmax.toFixed(0)}°C, gusty winds to ${wmax.toFixed(0)} km/h.`
+    temp.forEach((s, i) => {
+      if (s.blended != null && s.blended >= 40) {
+        alerts.push({
+          level: s.blended >= 45 ? 'Red' : 'Orange',
+          color: s.blended >= 45 ? 'var(--color-storm)' : 'var(--saffron)',
+          text: `Heat-wave conditions · ${s.blended.toFixed(1)}°C on ${labels[i]}`,
+        })
+      }
+    })
+    wind.forEach((s, i) => {
+      if (s.blended != null && s.blended >= 62) {
+        alerts.push({ level: 'Orange', color: 'var(--saffron)', text: `Gale-force winds · ${s.blended.toFixed(0)} km/h on ${labels[i]}` })
+      }
+    })
+
+    const wetDays = validRain.filter(({ s }) => s.blended! >= 2.5).length
+    let summary: string
+    if (total == null) {
+      summary = 'Forecast values are unavailable for the selected location because all upstream models returned missing data.'
+    } else if (total < 5) {
+      summary = tmax != null
+        ? `A largely dry week, with ${total.toFixed(1)} mm expected in total. Highs peak near ${tmax.toFixed(0)}°C.`
+        : `A largely dry week, with ${total.toFixed(1)} mm expected in total.`
+    } else {
+      const tempWindParts: string[] = []
+      if (tmax != null) tempWindParts.push(`Highs up to ${tmax.toFixed(0)}°C`)
+      if (wmax != null) tempWindParts.push(`gusty winds to ${wmax.toFixed(0)} km/h`)
+      const tail = tempWindParts.length ? ` ${tempWindParts.join(', ')}.` : ''
+      summary = `${wetDays} rainy day${wetDays === 1 ? '' : 's'} ahead (IMD ≥ 2.5 mm), ${total.toFixed(0)} mm in total, heaviest on ${labels[peak!]} at ${rain[peak!].blended!.toFixed(0)} mm.${tail}`
+    }
     return { total, peak, tmax, wmax, agree, alerts, summary }
-  }, [res, data, v])
+  }, [data, labels, v])
 
   const pick = (p: Place) => { setPlace(p); setQ(''); setHits([]) }
-  const cur = res?.[v]
-  const top = cur ? cur.w.indexOf(Math.max(...cur.w)) : 0
+  const cur = data?.variables[v]
+  const curRows = useMemo(
+    () => (data && cur ? LIVE_MODELS.map((m) => cur.models[m.id] ?? data.dates.map(() => null)) : []),
+    [data, cur]
+  )
+  const curWeights = useMemo(
+    () => (cur ? LIVE_MODELS.map((m) => cur.weights[m.id] ?? 0) : []),
+    [cur]
+  )
+  const maxWeight = curWeights.length ? Math.max(...curWeights, 0) : 0
+  const top = maxWeight > 0 ? curWeights.indexOf(maxWeight) : 0
 
   return (
     <section id="live" className="border-t border-line px-5 py-24 md:px-10 lg:py-32">
@@ -191,7 +345,7 @@ export function Analysis() {
           <div className="flex flex-wrap items-center justify-between gap-4 border-b border-line px-6 py-5 md:px-8">
             <div>
               <div className="font-display text-3xl md:text-4xl">{place.name}<span className="text-dim">{place.admin1 ? `, ${place.admin1}` : ''}</span></div>
-              <div className="mt-1 font-mono text-[11px] text-faint">{place.latitude.toFixed(2)}°, {place.longitude.toFixed(2)}° {data ? `· ${data.elev.toFixed(0)} m elev.` : ''} · 7-day · Open-Meteo</div>
+              <div className="mt-1 font-mono text-[11px] text-faint">{place.latitude.toFixed(2)}°, {place.longitude.toFixed(2)}° {data?.elevation != null ? `· ${data.elevation.toFixed(0)} m elev.` : ''} · 7-day · Open-Meteo</div>
             </div>
             <div className="flex rounded-full border border-line p-1">
               {(Object.keys(VARS) as VarKey[]).map((k) => (
@@ -200,17 +354,17 @@ export function Analysis() {
             </div>
           </div>
 
-          {state === 'error' && <div className="px-8 py-24 text-center text-dim">Couldn't reach the forecast service. Check your connection and try another location.</div>}
+          {state === 'error' && <div className="px-8 py-24 text-center text-dim">{errorMessage ?? "Couldn't reach the forecast service. Check your connection and try another location."}</div>}
           {state === 'loading' && !data && <div className="px-8 py-24 text-center"><span className="label animate-pulse">Fetching six model runs…</span></div>}
 
-          {data && res && cur && insights && (
+          {state !== 'error' && data && cur && insights && (
             <div className={`transition-opacity duration-300 ${state === 'loading' ? 'opacity-40' : ''}`}>
               <div className="grid grid-cols-2 gap-px bg-line md:grid-cols-4">
                 {[
-                  ['7-day rainfall', `${insights.total.toFixed(1)}`, 'mm blended'],
-                  ['Peak rain day', labels[insights.peak], `${res.rain.series[insights.peak].v.toFixed(1)} mm`],
-                  ['Hottest', insights.tmax.toFixed(1), '°C max'],
-                  ['Model agreement', `${insights.agree}%`, VARS[v].label.toLowerCase()],
+                  ['7-day rainfall', insights.total != null ? `${insights.total.toFixed(1)}` : '—', 'mm blended'],
+                  ['Peak rain day', insights.peak != null ? labels[insights.peak] : '—', insights.peak != null && data.variables.rain.blended[insights.peak]?.blended != null ? `${data.variables.rain.blended[insights.peak].blended!.toFixed(1)} mm` : '—'],
+                  ['Hottest', insights.tmax != null ? insights.tmax.toFixed(1) : '—', '°C max'],
+                  ['Model agreement', insights.agree != null ? `${insights.agree}%` : '—', VARS[v].label.toLowerCase()],
                 ].map(([k, val, s]) => (
                   <div key={k} className="bg-ink-2 px-6 py-6 md:px-8">
                     <div className="label">{k}</div>
@@ -229,7 +383,7 @@ export function Analysis() {
                       <span className="flex items-center gap-2"><span className="h-3 w-5 rounded-sm bg-saffron/15" />Model spread</span>
                     </span>
                   </div>
-                  <Chart rows={data.s[v]} series={cur.series} unit={VARS[v].unit} labels={labels} />
+                  <Chart rows={curRows} series={cur.blended} unit={VARS[v].unit} labels={labels} />
                   <div className="mt-6 overflow-x-auto">
                     <table className="w-full min-w-[560px] font-mono text-[11px]">
                       <thead><tr className="text-faint"><th className="py-2 text-left font-normal">Model</th>{labels.map((l) => <th key={l} className="py-2 text-right font-normal">{l.split(' ')[0]}</th>)}</tr></thead>
@@ -237,12 +391,12 @@ export function Analysis() {
                         {LIVE_MODELS.map((m, i) => (
                           <tr key={m.id} className="border-t border-line text-dim">
                             <td className="py-2"><span className="mr-2 inline-block h-2 w-2 rounded-full" style={{ background: m.color }} />{m.name}</td>
-                            {data.s[v][i].map((x, d) => <td key={d} className="py-2 text-right tabular-nums">{x == null ? '—' : x.toFixed(v === 'rain' ? 1 : 0)}</td>)}
+                            {curRows[i].map((x, d) => <td key={d} className="py-2 text-right tabular-nums">{x == null ? '—' : x.toFixed(v === 'rain' ? 1 : 0)}</td>)}
                           </tr>
                         ))}
                         <tr className="border-t border-saffron/40 text-saffron">
                           <td className="py-2">Blended</td>
-                          {cur.series.map((s, d) => <td key={d} className="py-2 text-right tabular-nums">{s.v.toFixed(v === 'rain' ? 1 : 0)}</td>)}
+                          {cur.blended.map((s, d) => <td key={d} className="py-2 text-right tabular-nums">{s.blended == null ? '—' : s.blended.toFixed(v === 'rain' ? 1 : 0)}</td>)}
                         </tr>
                       </tbody>
                     </table>
@@ -259,13 +413,17 @@ export function Analysis() {
                     <div className="space-y-3">
                       {LIVE_MODELS.map((m, i) => (
                         <div key={m.id} className="grid grid-cols-[96px_1fr_44px] items-center gap-3 text-xs">
-                          <span className={i === top ? 'text-paper' : 'text-dim'}>{m.name}</span>
-                          <div className="h-1.5 rounded-full bg-paper/5"><div className="h-full rounded-full transition-all duration-700" style={{ width: `${(cur.w[i] / Math.max(...cur.w)) * 100}%`, background: m.color }} /></div>
-                          <span className="text-right font-mono tabular-nums">{(cur.w[i] * 100).toFixed(1)}%</span>
+                          <span className={maxWeight > 0 && i === top ? 'text-paper' : 'text-dim'}>{m.name}</span>
+                          <div className="h-1.5 rounded-full bg-paper/5"><div className="h-full rounded-full transition-all duration-700" style={{ width: `${maxWeight > 0 ? (curWeights[i] / maxWeight) * 100 : 0}%`, background: m.color }} /></div>
+                          <span className="text-right font-mono tabular-nums">{(curWeights[i] * 100).toFixed(1)}%</span>
                         </div>
                       ))}
                     </div>
-                    <p className="mt-4 text-xs leading-relaxed text-faint">{LIVE_MODELS[top].name} leads this week: it tracks the ensemble consensus most closely, adjusted by prior skill.</p>
+                    <p className="mt-4 text-xs leading-relaxed text-faint">
+                      {maxWeight > 0
+                        ? `${LIVE_MODELS[top].name} leads this week: it tracks the ensemble consensus most closely, adjusted by prior skill.`
+                        : 'Consensus weights unavailable: fewer than two models reported overlapping days.'}
+                    </p>
                   </div>
                   <div className="flex-1 p-6 md:p-8">
                     <div className="label mb-4">Risk & alerts · IMD thresholds</div>
