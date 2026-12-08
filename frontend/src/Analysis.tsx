@@ -7,7 +7,9 @@ import {
   VARS,
   fetchGeocode,
   fetchLiveForecast,
+  type AdvisoryLevel,
   type DailyBlendedPoint,
+  type DisagreementLevel,
   type ForecastApiResponse,
   type ForecastBlendingMethod,
   type Place,
@@ -15,6 +17,32 @@ import {
 } from './api'
 
 const PRESETS: Place[] = [...BENCHMARK_STATIONS]
+
+const MODEL_NAME_BY_ID: Record<string, string> = Object.fromEntries(
+  LIVE_MODELS.map((m) => [m.id, m.name])
+)
+
+const ADVISORY_COLORS: Record<AdvisoryLevel, string> = {
+  Red: 'var(--color-storm)',
+  Orange: 'var(--saffron)',
+  Watch: '#d8c35a',
+}
+
+const DISAGREEMENT_COLORS: Record<DisagreementLevel, string> = {
+  low: 'var(--tide)',
+  moderate: 'var(--saffron)',
+  high: 'var(--color-storm)',
+}
+
+function formatShortDate(isoDate: string): string {
+  const d = isoDate.includes('T') ? new Date(isoDate) : new Date(`${isoDate}T00:00:00`)
+  return d.toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' })
+}
+
+function formatSigned(val: number, digits = 1): string {
+  const roundedZero = Math.abs(val) < 0.5 * 10 ** -digits ? 0 : val
+  return `${roundedZero >= 0 ? '+' : ''}${roundedZero.toFixed(digits)}`
+}
 
 function buildBandPath(
   bounds: { lo: number | null; hi: number | null }[],
@@ -222,7 +250,6 @@ export function Analysis() {
     const rain = data.variables.rain.blended
     const temp = data.variables.temp.blended
     const wind = data.variables.wind.blended
-    const rainModels = data.variables.rain.models
 
     const validRain = rain.map((s, i) => ({ s, i })).filter(({ s }) => s.blended != null)
     const total = validRain.length ? validRain.reduce((a, { s }) => a + s.blended!, 0) : null
@@ -255,52 +282,6 @@ export function Analysis() {
       )
     }
 
-    // IMD operational thresholds
-    const alerts: { level: string; color: string; text: string }[] = []
-    rain.forEach((s, i) => {
-      if (s.blended != null && s.blended >= 115.6) {
-        alerts.push({
-          level: 'Red',
-          color: 'var(--color-storm)',
-          text: `Very heavy rainfall · ${s.blended.toFixed(0)} mm on ${labels[i]}`,
-        })
-      } else if (s.blended != null && s.blended >= 64.5) {
-        alerts.push({
-          level: 'Orange',
-          color: 'var(--saffron)',
-          text: `Heavy rainfall · ${s.blended.toFixed(0)} mm on ${labels[i]}`,
-        })
-      } else if (s.upper != null && s.upper >= 64.5) {
-        const exceeding = LIVE_MODELS.filter((m) => {
-          const val = rainModels[m.id]?.[i]
-          return val != null && val >= 64.5
-        }).length
-        alerts.push({
-          level: 'Watch',
-          color: '#d8c35a',
-          text: `Heavy rain possible on ${labels[i]} — ${exceeding} model(s) exceed 64.5 mm`,
-        })
-      }
-    })
-    temp.forEach((s, i) => {
-      if (s.blended != null && s.blended >= 40) {
-        alerts.push({
-          level: s.blended >= 45 ? 'Red' : 'Orange',
-          color: s.blended >= 45 ? 'var(--color-storm)' : 'var(--saffron)',
-          text: `Heat-wave conditions · ${s.blended.toFixed(1)}°C on ${labels[i]}`,
-        })
-      }
-    })
-    wind.forEach((s, i) => {
-      if (s.blended != null && s.blended >= 62) {
-        alerts.push({
-          level: 'Orange',
-          color: 'var(--saffron)',
-          text: `Gale-force winds · ${s.blended.toFixed(0)} km/h on ${labels[i]}`,
-        })
-      }
-    })
-
     const wetDays = validRain.filter(({ s }) => s.blended! >= 2.5).length
     let summary: string
     if (total == null) {
@@ -318,7 +299,7 @@ export function Analysis() {
       const tail = tempWindParts.length ? ` ${tempWindParts.join(', ')}.` : ''
       summary = `${wetDays} rainy day${wetDays === 1 ? '' : 's'} ahead (IMD ≥ 2.5 mm), ${total.toFixed(0)} mm in total, heaviest on ${labels[peak!]} at ${rain[peak!].blended!.toFixed(0)} mm.${tail}`
     }
-    return { total, peak, tmax, wmax, agree, alerts, summary }
+    return { total, peak, tmax, wmax, agree, summary }
   }, [data, labels, v])
 
   const pick = (p: Place) => {
@@ -336,6 +317,20 @@ export function Analysis() {
   const top = maxWeight > 0 ? curWeights.indexOf(maxWeight) : 0
   const hasConformal = Boolean(cur?.blended.some((pt) => pt.uncertainty != null))
   const decimals = v === 'rain' ? 1 : 0
+  const intelligence = data?.intelligence ?? null
+  const advisories = intelligence?.advisories ?? []
+  const activeExplanation = intelligence?.explanations[v] ?? null
+  const activeDisagreement = intelligence?.disagreement[v] ?? null
+  const activeAnomaly = intelligence?.anomalies?.[v] ?? null
+  const outlierLabels = activeDisagreement?.most_frequent_outliers.length
+    ? activeDisagreement.most_frequent_outliers
+        .map((id) => {
+          const count = activeDisagreement.outlier_counts[id]
+          const name = MODEL_NAME_BY_ID[id] ?? id
+          return count != null ? `${name} (${count}d)` : name
+        })
+        .join(', ')
+    : 'None'
 
   const weightPanelTitle =
     data?.blending_method === 'adaptive_simplex_ml'
@@ -645,33 +640,192 @@ export function Analysis() {
                     <p className="mt-4 text-xs leading-relaxed text-faint">{weightPanelNote}</p>
                   </div>
                   <div className="flex-1 p-6 md:p-8">
-                    <div className="label mb-4">Risk & alerts · IMD thresholds</div>
-                    {insights.alerts.length ? (
-                      <ul className="space-y-3">
-                        {insights.alerts.slice(0, 5).map((a, i) => (
-                          <li key={i} className="flex gap-3 text-sm">
-                            <span
-                              className="mt-1.5 h-2 w-2 shrink-0 rounded-sm"
-                              style={{ background: a.color }}
-                            />
-                            <span>
-                              <span className="font-mono text-[11px] uppercase tracking-wider text-dim">
-                                {a.level} ·{' '}
-                              </span>
-                              {a.text}
-                            </span>
-                          </li>
-                        ))}
-                      </ul>
+                    <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+                      <span className="label">Risk &amp; alerts · IMD thresholds</span>
+                      {intelligence && (
+                        <span className="font-mono text-[11px] capitalize text-faint">
+                          {intelligence.terrain_regime}
+                          {intelligence.nearest_macro_region
+                            ? ` · ${intelligence.nearest_macro_region}`
+                            : ''}
+                        </span>
+                      )}
+                    </div>
+                    {advisories.length ? (
+                      <>
+                        <ul className="space-y-3">
+                          {advisories.slice(0, 5).map((a, i) => (
+                            <li key={`${a.date}-${a.variable_id}-${i}`} className="flex gap-3 text-sm">
+                              <span
+                                className="mt-1.5 h-2 w-2 shrink-0 rounded-sm"
+                                style={{ background: ADVISORY_COLORS[a.level] }}
+                              />
+                              <div>
+                                <div className="font-mono text-[11px] uppercase tracking-wider text-dim">
+                                  <span>{a.level}</span> · <span>{a.category}</span> ·{' '}
+                                  <span>{formatShortDate(a.date)}</span>
+                                </div>
+                                <div className="mt-0.5 text-paper/85">{a.summary}</div>
+                              </div>
+                            </li>
+                          ))}
+                        </ul>
+                        <p
+                          className="mt-4 text-[11px] leading-relaxed text-faint"
+                          title={advisories[0].methodology_note}
+                        >
+                          {advisories[0].methodology_note}
+                        </p>
+                      </>
                     ) : (
-                      <p className="text-sm text-dim">
-                        No heavy-rain, heat-wave or gale thresholds crossed in the blended
-                        forecast.
-                      </p>
+                      <>
+                        <p className="text-sm text-dim">
+                          No IMD advisory thresholds exceeded
+                          {intelligence
+                            ? ` (${intelligence.terrain_regime}${intelligence.nearest_macro_region ? ` · ${intelligence.nearest_macro_region}` : ''}).`
+                            : '.'}
+                        </p>
+                        <p className="mt-3 text-[11px] leading-relaxed text-faint">
+                          Single-point model-derived advisories (not official IMD warnings); rainfall uses 00:00–24:00 local time rather than 08:30 IST.
+                        </p>
+                      </>
                     )}
                   </div>
                 </div>
               </div>
+
+              {intelligence && (
+                <div
+                  className="grid gap-px border-t border-line bg-line lg:grid-cols-3"
+                  role="region"
+                  aria-label={`${VARS[v].label} forecast intelligence`}
+                >
+                  <div className="bg-ink-2 p-6 md:p-7">
+                    <div className="label mb-3">Method explanation · {VARS[v].label}</div>
+                    {activeExplanation ? (
+                      <>
+                        <p className="text-sm leading-relaxed text-paper/90">
+                          {activeExplanation.headline}
+                        </p>
+                        <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 font-mono text-[11px] text-dim">
+                          <span>HHI {activeExplanation.weight_concentration_hhi.toFixed(2)}</span>
+                          {activeExplanation.bias_correction_applied != null && (
+                            <span>
+                              Bias{' '}
+                              {formatSigned(activeExplanation.bias_correction_applied, 2)}{' '}
+                              {VARS[v].unit}
+                            </span>
+                          )}
+                          {activeExplanation.mean_uncertainty_width_80 != null && (
+                            <span>
+                              80% CI avg {activeExplanation.mean_uncertainty_width_80.toFixed(1)}{' '}
+                              {VARS[v].unit}
+                            </span>
+                          )}
+                        </div>
+                      </>
+                    ) : (
+                      <p className="text-xs text-dim">Explanation unavailable.</p>
+                    )}
+                  </div>
+
+                  <div className="bg-ink-2 p-6 md:p-7">
+                    <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                      <span className="label">Ensemble disagreement</span>
+                      {activeDisagreement?.overall_level && (
+                        <span className="inline-flex items-center gap-1.5 rounded-full border border-line px-2.5 py-0.5 font-mono text-[11px] uppercase tracking-wider text-paper">
+                          <span
+                            className="h-1.5 w-1.5 rounded-full"
+                            style={{
+                              background: DISAGREEMENT_COLORS[activeDisagreement.overall_level],
+                            }}
+                          />
+                          {activeDisagreement.overall_level}
+                        </span>
+                      )}
+                    </div>
+                    {activeDisagreement ? (
+                      <dl className="space-y-2 text-xs">
+                        <div className="flex justify-between gap-3">
+                          <dt className="text-dim">Mean / peak spread</dt>
+                          <dd className="font-mono tabular-nums text-paper">
+                            {activeDisagreement.mean_spread != null
+                              ? `${activeDisagreement.mean_spread.toFixed(1)} ${VARS[v].unit}`
+                              : '—'}
+                            {activeDisagreement.peak_spread != null &&
+                            activeDisagreement.peak_disagreement_date
+                              ? ` · peak ${activeDisagreement.peak_spread.toFixed(1)}`
+                              : ''}
+                          </dd>
+                        </div>
+                        <div className="flex justify-between gap-3">
+                          <dt className="text-dim">AIFS vs 5 NWP mean</dt>
+                          <dd className="font-mono tabular-nums text-paper">
+                            {activeDisagreement.mean_ai_nwp_divergence != null
+                              ? `${formatSigned(activeDisagreement.mean_ai_nwp_divergence, 2)} ${VARS[v].unit}`
+                              : '—'}
+                          </dd>
+                        </div>
+                        <div className="flex justify-between gap-3">
+                          <dt className="text-dim">Outlier models</dt>
+                          <dd className="text-right font-mono text-paper">{outlierLabels}</dd>
+                        </div>
+                      </dl>
+                    ) : (
+                      <p className="text-xs text-dim">Disagreement metrics unavailable.</p>
+                    )}
+                  </div>
+
+                  <div className="bg-ink-2 p-6 md:p-7">
+                    <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                      <span className="label">2026 ERA5 reference</span>
+                      {activeAnomaly && (
+                        <span className="font-mono text-[11px] text-faint">
+                          {activeAnomaly.station_code} ·{' '}
+                          {activeAnomaly.station_distance_km.toFixed(0)} km ·{' '}
+                          {activeAnomaly.season} ({activeAnomaly.sample_count}d)
+                        </span>
+                      )}
+                    </div>
+                    {activeAnomaly ? (
+                      <>
+                        <dl className="space-y-2 text-xs">
+                          <div className="flex justify-between gap-3">
+                            <dt className="text-dim">7-day mean vs baseline</dt>
+                            <dd className="font-mono tabular-nums text-paper">
+                              {activeAnomaly.forecast_mean != null
+                                ? `${activeAnomaly.forecast_mean.toFixed(1)}`
+                                : '—'}{' '}
+                              vs {activeAnomaly.mean.toFixed(1)} {VARS[v].unit}
+                            </dd>
+                          </div>
+                          <div className="flex justify-between gap-3">
+                            <dt className="text-dim">Anomaly / z-score</dt>
+                            <dd className="font-mono tabular-nums text-paper">
+                              {activeAnomaly.anomaly_vs_mean != null
+                                ? `${formatSigned(activeAnomaly.anomaly_vs_mean, 1)} ${VARS[v].unit}`
+                                : '—'}
+                              {activeAnomaly.z_score != null
+                                ? ` (${formatSigned(activeAnomaly.z_score, 2)}σ)`
+                                : ''}
+                            </dd>
+                          </div>
+                        </dl>
+                        <p
+                          className="mt-3 text-[11px] leading-relaxed text-faint"
+                          title={activeAnomaly.reference_note}
+                        >
+                          2026 ERA5 seasonal reference (not a 30-year WMO climatological normal).
+                        </p>
+                      </>
+                    ) : (
+                      <p className="text-xs leading-relaxed text-dim">
+                        Outside 100 km benchmark reference radius (or 2026 ERA5 seasonal archive unavailable).
+                      </p>
+                    )}
+                  </div>
+                </div>
+              )}
             </div>
           )}
         </div>

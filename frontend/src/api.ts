@@ -26,6 +26,10 @@ export type ForecastBlendingMethod =
   | 'adaptive_simplex_ml'
   | 'hist_gbr_ml'
 
+export type TerrainRegime = 'plains' | 'coastal' | 'hilly'
+export type AdvisoryLevel = 'Watch' | 'Orange' | 'Red'
+export type DisagreementLevel = 'low' | 'moderate' | 'high'
+
 export type BenchmarkMethodId =
   | 'equal_weight_ensemble'
   | 'consensus_mad_baseline'
@@ -157,6 +161,86 @@ export type VariableForecastApi = {
   blended: DailyBlendedPoint[]
 }
 
+export type WeatherAdvisory = {
+  date: string
+  variable_id: VarKey
+  level: AdvisoryLevel
+  category: string
+  terrain_regime: TerrainRegime
+  forecast_value: number
+  unit: string
+  threshold_value: number
+  baseline_value?: number | null
+  departure?: number | null
+  trigger_basis: string
+  models_exceeding?: number | null
+  total_available_models?: number | null
+  summary: string
+  methodology_note: string
+}
+
+export type DailyDisagreementPoint = {
+  date: string
+  available_models: number
+  spread: number | null
+  ai_nwp_divergence: number | null
+  outlier_models: string[]
+  disagreement_level: DisagreementLevel | null
+}
+
+export type VariableDisagreementSummary = {
+  variable_id: string
+  peak_disagreement_date: string | null
+  peak_spread: number | null
+  mean_spread: number | null
+  overall_level: DisagreementLevel | null
+  most_frequent_outliers: string[]
+  outlier_counts: Record<string, number>
+  mean_ai_nwp_divergence: number | null
+  daily: DailyDisagreementPoint[]
+}
+
+export type ClimatologyAnomalySummary = {
+  variable_id: string
+  station_code: string
+  station_name: string
+  station_distance_km: number
+  season: string
+  source: string
+  sample_count: number
+  mean: number
+  std: number
+  p90: number
+  forecast_mean: number | null
+  forecast_peak: number | null
+  anomaly_vs_mean: number | null
+  peak_anomaly_vs_mean: number | null
+  z_score: number | null
+  exceeds_p90_days: number
+  reference_note: string
+}
+
+export type VariableExplanation = {
+  variable_id: string
+  blending_method: ForecastBlendingMethod
+  top_model_id: string | null
+  top_model_name: string | null
+  top_model_weight: number
+  weight_concentration_hhi: number
+  bias_correction_applied?: number | null
+  mean_uncertainty_width_80?: number | null
+  headline: string
+}
+
+export type ForecastIntelligence = {
+  terrain_regime: TerrainRegime
+  nearest_macro_region?: string | null
+  advisories: WeatherAdvisory[]
+  disagreement: Record<string, VariableDisagreementSummary>
+  anomalies?: Record<string, ClimatologyAnomalySummary> | null
+  explanations: Record<string, VariableExplanation>
+}
+
 export type ForecastApiResponse = {
   latitude: number
   longitude: number
@@ -167,6 +251,7 @@ export type ForecastApiResponse = {
   dates: string[]
   blending_method: ForecastBlendingMethod
   variables: Record<VarKey, VariableForecastApi>
+  intelligence?: ForecastIntelligence | null
 }
 
 export type ForecasterVerificationRow = {
