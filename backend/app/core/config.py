@@ -61,8 +61,15 @@ class Settings(BaseSettings):
 
     open_meteo_forecast_url: str = "https://api.open-meteo.com/v1/forecast"
     open_meteo_geocoding_url: str = "https://geocoding-api.open-meteo.com/v1/search"
+    open_meteo_archive_url: str = "https://archive-api.open-meteo.com/v1/archive"
+    open_meteo_previous_runs_url: str = "https://previous-runs-api.open-meteo.com/v1/forecast"
+    previous_runs_provider_name: str = "open_meteo_previous_runs"
     http_timeout_seconds: float = 15.0
     default_forecast_days: int = 7
+    default_observation_source: str = "open_meteo_era5_reanalysis"
+    observation_reanalysis_lag_days: int = 5
+    database_url: str = "postgresql+asyncpg://postgres@127.0.0.1:5432/meridian"
+    test_database_url: str | None = None
     cors_origins: list[str] = [
         "http://localhost:8443",
         "http://127.0.0.1:8443",

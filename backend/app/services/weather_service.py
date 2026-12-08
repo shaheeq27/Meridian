@@ -1,6 +1,4 @@
 from datetime import datetime, timezone
-import math
-from typing import Any
 
 import httpx
 
@@ -11,63 +9,21 @@ from app.core.config import (
     WEATHER_VARIABLES,
     Settings,
 )
-from app.core.exceptions import MalformedUpstreamResponseError
 from app.forecasting.blending import blend_variable
 from app.models.weather import ForecastResponse, VariableForecast, VariableMetadata
-from app.services.http_client import fetch_open_meteo_json
-
-
-def _is_valid_number(value: Any) -> bool:
-    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(float(value))
-
-
-def _normalize_optional_float(value: Any, field_name: str) -> float | None:
-    if value is None:
-        return None
-    if not _is_valid_number(value):
-        raise MalformedUpstreamResponseError(f"Expected numeric '{field_name}' in forecast payload.")
-    return float(value)
-
-
-def _normalize_optional_str(value: Any, field_name: str) -> str | None:
-    if value is None:
-        return None
-    if not isinstance(value, str):
-        raise MalformedUpstreamResponseError(f"Expected string '{field_name}' in forecast payload.")
-    return value
-
-
-def _normalize_model_series(
-    raw_series: Any,
-    expected_length: int,
-    series_key: str,
-) -> list[float | None]:
-    if raw_series is None:
-        return [None] * expected_length
-
-    if not isinstance(raw_series, list):
-        raise MalformedUpstreamResponseError(f"Expected list for '{series_key}' in 'daily'.")
-
-    if len(raw_series) != expected_length:
-        raise MalformedUpstreamResponseError(
-            f"Series '{series_key}' length ({len(raw_series)}) does not match 'daily.time' ({expected_length})."
-        )
-
-    normalized: list[float | None] = []
-    for item in raw_series:
-        if item is None:
-            normalized.append(None)
-        elif _is_valid_number(item):
-            normalized.append(float(item))
-        else:
-            raise MalformedUpstreamResponseError(
-                f"Invalid value {item!r} in series '{series_key}'."
-            )
-    return normalized
+from app.services.http_client import (
+    extract_daily_object,
+    fetch_open_meteo_json,
+    normalize_numeric_series,
+    normalize_optional_float,
+    normalize_optional_str,
+)
 
 
 class WeatherService:
     """Service for retrieving and blending multi-model weather forecasts via Open-Meteo."""
+
+    _SERVICE_NAME = "Open-Meteo Forecast"
 
     def __init__(self, client: httpx.AsyncClient, settings: Settings) -> None:
         self._client = client
@@ -92,33 +48,20 @@ class WeatherService:
                 "forecast_days": forecast_days,
             },
             timeout_seconds=self._settings.http_timeout_seconds,
-            service_name="Open-Meteo Forecast",
+            service_name=self._SERVICE_NAME,
         )
 
-        daily = payload.get("daily")
-        if not isinstance(daily, dict):
-            raise MalformedUpstreamResponseError("Open-Meteo Forecast payload is missing 'daily' object.")
-
-        raw_dates = daily.get("time")
-        if not isinstance(raw_dates, list) or not raw_dates or not all(
-            isinstance(item, str) and item for item in raw_dates
-        ):
-            raise MalformedUpstreamResponseError(
-                "Open-Meteo Forecast 'daily.time' must be a non-empty list of date strings."
-            )
-
-        dates: list[str] = list(raw_dates)
-        elevation = _normalize_optional_float(payload.get("elevation"), "elevation")
-        tz_name = _normalize_optional_str(payload.get("timezone"), "timezone")
+        daily, dates = extract_daily_object(payload, self._SERVICE_NAME)
+        elevation = normalize_optional_float(payload.get("elevation"), "elevation", self._SERVICE_NAME)
+        tz_name = normalize_optional_str(payload.get("timezone"), "timezone", self._SERVICE_NAME)
 
         variables: dict[str, VariableForecast] = {}
         for var in WEATHER_VARIABLES:
             model_predictions: dict[str, list[float | None]] = {}
             for model in FORECAST_MODELS:
                 series_key = f"{var.api_key}_{model.id}"
-                raw_series = daily.get(series_key)
-                model_predictions[model.id] = _normalize_model_series(
-                    raw_series=raw_series,
+                model_predictions[model.id] = normalize_numeric_series(
+                    raw_series=daily.get(series_key),
                     expected_length=len(dates),
                     series_key=series_key,
                 )

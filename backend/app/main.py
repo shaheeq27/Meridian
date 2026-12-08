@@ -5,18 +5,33 @@ import httpx
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.api.routes.history import router as history_router
+from app.api.routes.observations import router as observations_router
+from app.api.routes.verification import router as verification_router
 from app.api.routes.weather import router as weather_router
 from app.core.config import get_settings
 from app.core.dependencies import get_http_client
+from app.data.database import (
+    create_async_engine_from_url,
+    create_session_factory,
+    get_db_session,
+)
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-    """Manage shared HTTP client lifecycle across application startup and shutdown."""
+    """Manage shared HTTP client and lazy async database engine lifecycle."""
     settings = get_settings()
+    db_engine = create_async_engine_from_url(settings.database_url)
+    app.state.db_engine = db_engine
+    app.state.db_session_factory = create_session_factory(db_engine)
+
     async with httpx.AsyncClient(timeout=settings.http_timeout_seconds) as client:
         app.state.http_client = client
-        yield
+        try:
+            yield
+        finally:
+            await db_engine.dispose()
 
 
 def create_app() -> FastAPI:
@@ -38,6 +53,9 @@ def create_app() -> FastAPI:
     )
 
     application.include_router(weather_router)
+    application.include_router(history_router)
+    application.include_router(observations_router)
+    application.include_router(verification_router)
 
     @application.get("/")
     async def root():
@@ -59,4 +77,4 @@ def create_app() -> FastAPI:
 
 app = create_app()
 
-__all__ = ["app", "create_app", "get_http_client"]
+__all__ = ["app", "create_app", "get_db_session", "get_http_client"]
