@@ -64,7 +64,7 @@ export function Team() {
 
 const FAQ = [
   ['What is forecast blending?', 'Instead of trusting one weather model, Meridian combines several (physical NWP, ensembles and AI models), giving each a weight based on how well it has performed for that region, season, lead time and weather regime.'],
-  ['Is the live analysis using real data?', 'Yes. The Live analysis page pulls current 7-day forecasts from six operational models via Open-Meteo. The blend shown there uses consensus-based weights as a stand-in for the trained meta-learner.'],
+  ['Is the live analysis using real data?', 'Yes. The Live analysis page pulls current 7-day forecasts from six operational models via Open-Meteo and supports both the MAD consensus baseline and the walk-forward trained Adaptive Simplex ML and HistGBR models with conformal 80% and 95% uncertainty intervals.'],
   ['Who is it for?', 'IMD forecasters, NDMA and state disaster authorities, agricultural planners, water-resource managers, researchers, and ultimately citizens through advisories.'],
   ['How are alerts decided?', 'Blended values are checked against IMD operational thresholds: 64.5 mm/day for heavy and 115.6 mm/day for very heavy rainfall, 40 °C and above for heat-wave conditions, and 62 km/h or more for gales.'],
   ['Can it run on government infrastructure?', 'Yes. The stack is open-source and containerised, and runs on cloud HPC or on-premise with scheduled and real-time pipelines.'],
