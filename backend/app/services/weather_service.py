@@ -15,6 +15,7 @@ from app.forecasting.adaptive_weighting import (
     load_adaptive_model,
 )
 from app.forecasting.blending import blend_variable
+from app.forecasting.uncertainty import load_uncertainty_calibrator
 from app.models.weather import (
     ForecastBlendingMethod,
     ForecastResponse,
@@ -47,17 +48,18 @@ class WeatherService:
         blending_method: ForecastBlendingMethod = BLENDING_METHOD,
     ) -> ForecastResponse:
         """Fetch multi-model daily forecasts and compute consensus or adaptive ML output."""
+        artifacts_dir = (
+            Path(self._settings.adaptive_artifacts_dir)
+            if self._settings.adaptive_artifacts_dir
+            else None
+        )
         adaptive_models = None
         if blending_method != BLENDING_METHOD:
-            artifacts_dir = (
-                Path(self._settings.adaptive_artifacts_dir)
-                if self._settings.adaptive_artifacts_dir
-                else None
-            )
             adaptive_models = load_adaptive_model(
                 blending_method,
                 artifacts_dir=artifacts_dir,
             )
+        calibrator = load_uncertainty_calibrator(artifacts_dir=artifacts_dir)
 
         payload = await fetch_open_meteo_json(
             client=self._client,
@@ -106,6 +108,22 @@ class WeatherService:
                     model_predictions=model_predictions,
                     priors=MODEL_PRIORS,
                 )
+
+            if calibrator is not None:
+                blended_points = [
+                    pt.model_copy(
+                        update={
+                            "uncertainty": calibrator.predict_interval(
+                                method=blending_method,
+                                variable_id=var.id,
+                                lead_time_days=max(0, (date.fromisoformat(pt.date) - run_local_date).days),
+                                predicted=pt.blended,
+                                spread=pt.spread,
+                            )
+                        }
+                    )
+                    for pt in blended_points
+                ]
 
             variables[var.id] = VariableForecast(
                 variable=VariableMetadata(

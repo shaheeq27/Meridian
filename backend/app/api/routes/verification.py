@@ -11,8 +11,10 @@ from app.data.repository import ForecastHistoryRepository
 from app.data.verification_repository import VerificationRepository
 from app.forecasting.metrics import IMDSeason
 from app.forecasting.train_adaptive_models import load_benchmark_report
+from app.forecasting.uncertainty import load_uncertainty_report
 from app.models.verification import (
     MLBenchmarkResponse,
+    UncertaintyCalibrationResponse,
     VerificationByLeadTimeResponse,
     VerificationByRegionResponse,
     VerificationBySeasonResponse,
@@ -107,16 +109,36 @@ async def get_verification_by_season(
     return await execute_db_query(repo.get_by_season(filters))
 
 
+def _load_report_or_503(loader, settings: Settings, detail: str):
+    artifacts_dir = Path(settings.adaptive_artifacts_dir) if settings.adaptive_artifacts_dir else None
+    try:
+        return loader(artifacts_dir=artifacts_dir)
+    except FileNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=detail,
+        ) from exc
+
+
 @router.get("/ml-benchmark", response_model=MLBenchmarkResponse)
 async def get_ml_benchmark(
     settings: Annotated[Settings, Depends(get_settings)],
 ) -> MLBenchmarkResponse:
     """Return walk-forward out-of-sample ML benchmark metrics and learned simplex weights."""
-    artifacts_dir = Path(settings.adaptive_artifacts_dir) if settings.adaptive_artifacts_dir else None
-    try:
-        return load_benchmark_report(artifacts_dir=artifacts_dir)
-    except FileNotFoundError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Adaptive ML benchmark report is not available yet.",
-        ) from exc
+    return _load_report_or_503(
+        load_benchmark_report,
+        settings,
+        "Adaptive ML benchmark report is not available yet.",
+    )
+
+
+@router.get("/uncertainty-calibration", response_model=UncertaintyCalibrationResponse)
+async def get_uncertainty_calibration(
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> UncertaintyCalibrationResponse:
+    """Return M12 out-of-sample conformal uncertainty calibration metrics."""
+    return _load_report_or_503(
+        load_uncertainty_report,
+        settings,
+        "Calibrated uncertainty report is not available yet.",
+    )

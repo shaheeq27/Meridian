@@ -204,3 +204,53 @@ class MLBenchmarkResponse(BaseModel):
     test_window_days: int
     fold_count: int
     variables: dict[str, VariableMLBenchmark]
+
+
+class UncertaintySliceMetrics(BaseModel):
+    """Out-of-sample empirical coverage and sharpness metrics for conformal intervals."""
+
+    lead_bucket: str
+    sample_count: int
+    raw_spread_coverage: float | None
+    coverage_80: float | None
+    mean_width_80: float | None
+    coverage_95: float | None
+    mean_width_95: float | None
+    pinball_loss_80: float | None
+
+
+class UncertaintyVariantComparison(BaseModel):
+    """Out-of-sample benchmark summary for one candidate conformal calibration variant."""
+
+    variant: Literal["conformal_residual_quantiles", "conformal_spread_scaled"]
+    overall: UncertaintySliceMetrics
+
+
+class MethodUncertaintyCalibration(BaseModel):
+    """Out-of-sample conformal calibration report for a single forecasting method."""
+
+    method: Literal["consensus_mad_baseline", "adaptive_simplex_ml", "hist_gbr_ml"]
+    selected_variant: Literal["conformal_residual_quantiles", "conformal_spread_scaled"]
+    overall: UncertaintySliceMetrics
+    by_lead_bucket: list[UncertaintySliceMetrics]
+    variant_comparison: list[UncertaintyVariantComparison]
+
+
+class VariableUncertaintyCalibration(BaseModel):
+    """Per-variable calibrated uncertainty report across supported forecast methods."""
+
+    variable: VariableMetadata
+    methods: dict[str, MethodUncertaintyCalibration]
+
+
+class UncertaintyCalibrationResponse(BaseModel):
+    """Saved M12 out-of-sample uncertainty calibration benchmark report."""
+
+    model_version: str
+    calibrated_at_utc: datetime
+    forecast_provider: str
+    observation_source: str
+    evaluation_date_min: date
+    evaluation_date_max: date
+    purge_gap_days: int
+    variables: dict[str, VariableUncertaintyCalibration]

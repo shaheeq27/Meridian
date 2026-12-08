@@ -22,13 +22,25 @@ from app.forecasting.ml_dataset import (
     build_feature_batch,
     load_aligned_dataset,
 )
+from app.forecasting.uncertainty import (
+    CALIBRATED_METHODS,
+    CalibrationSample,
+    CalibrationVariant,
+    ConformalUncertaintyCalibrator,
+    evaluate_uncertainty_walk_forward,
+    load_uncertainty_report,
+    save_uncertainty_calibrator,
+)
 from app.models.verification import (
     MLBenchmarkResponse,
     MLFoldSummary,
     MLMethodMetricsRow,
     MLStratifiedMetrics,
+    MethodUncertaintyCalibration,
     SimplexWeightEntry,
+    UncertaintyCalibrationResponse,
     VariableMLBenchmark,
+    VariableUncertaintyCalibration,
 )
 from app.models.weather import VariableMetadata
 
@@ -128,7 +140,12 @@ def evaluate_and_train_variable(
     var_spec: VariableSpec,
     rows: list[AlignedForecastRow],
     folds: list[WalkForwardFold],
-) -> tuple[VariableMLBenchmark, AdaptiveSimplexWeighter, GradientBoostedPostProcessor]:
+) -> tuple[
+    VariableMLBenchmark,
+    AdaptiveSimplexWeighter,
+    GradientBoostedPostProcessor,
+    list[CalibrationSample],
+]:
     """Run leak-free walk-forward evaluation and train full-period deployable ML learners."""
     if not rows:
         raise ValueError(f"No aligned training rows available for variable '{var_spec.id}'.")
@@ -212,9 +229,28 @@ def evaluate_and_train_variable(
 
     by_season_map: dict[str, list[_EvaluatedSample]] = defaultdict(list)
     by_lead_map: dict[int, list[_EvaluatedSample]] = defaultdict(list)
+    calibration_samples: list[CalibrationSample] = []
     for sample in pooled_samples:
         by_season_map[sample.row.season].append(sample)
         by_lead_map[sample.row.lead_time_days].append(sample)
+        avail = [float(v) for v in sample.row.model_values.values() if v is not None]
+        raw_lo = min(avail) if avail else None
+        raw_hi = max(avail) if avail else None
+        raw_spread = (raw_hi - raw_lo) if (raw_lo is not None and raw_hi is not None) else None
+        for method_name in CALIBRATED_METHODS:
+            calibration_samples.append(
+                CalibrationSample(
+                    method=method_name,
+                    variable_id=var_spec.id,
+                    valid_date=sample.row.valid_date,
+                    lead_time_days=sample.row.lead_time_days,
+                    predicted=sample.preds[method_name],  # type: ignore[index]
+                    observed=sample.obs,
+                    raw_lower=raw_lo,
+                    raw_upper=raw_hi,
+                    raw_spread=raw_spread,
+                )
+            )
 
     by_season = [
         MLStratifiedMetrics(
@@ -255,7 +291,7 @@ def evaluate_and_train_variable(
             SimplexWeightEntry(**entry) for entry in final_simplex.weights_table()
         ],
     )
-    return benchmark, final_simplex, final_gbr
+    return benchmark, final_simplex, final_gbr, calibration_samples
 
 
 def train_and_save_artifacts(
@@ -300,13 +336,53 @@ def train_and_save_artifacts(
     var_benchmarks: dict[str, VariableMLBenchmark] = {}
     simplex_models: dict[str, AdaptiveSimplexWeighter] = {}
     gbr_models: dict[str, GradientBoostedPostProcessor] = {}
+    all_cal_samples: list[CalibrationSample] = []
+    cal_by_var_method: dict[tuple[str, str], list[CalibrationSample]] = defaultdict(list)
 
     for var_spec in WEATHER_VARIABLES:
         var_rows = rows_by_var.get(var_spec.id, [])
-        benchmark, simplex, gbr = evaluate_and_train_variable(var_spec, var_rows, folds)
+        benchmark, simplex, gbr, var_cal_samples = evaluate_and_train_variable(
+            var_spec, var_rows, folds
+        )
         var_benchmarks[var_spec.id] = benchmark
         simplex_models[var_spec.id] = simplex
         gbr_models[var_spec.id] = gbr
+        all_cal_samples.extend(var_cal_samples)
+        for cal_sample in var_cal_samples:
+            cal_by_var_method[(var_spec.id, cal_sample.method)].append(cal_sample)
+
+    fold_windows = [(f.cutoff_date, f.test_start_date, f.test_end_date) for f in folds]
+    variant_overrides: dict[tuple[str, str], CalibrationVariant] = {}
+    uncertainty_variables: dict[str, VariableUncertaintyCalibration] = {}
+
+    for var_spec in WEATHER_VARIABLES:
+        method_cal_reports: dict[str, MethodUncertaintyCalibration] = {}
+        for method_name in CALIBRATED_METHODS:
+            oos_rows = cal_by_var_method.get((var_spec.id, method_name), [])
+            method_report, best_variant = evaluate_uncertainty_walk_forward(
+                var_spec=var_spec,
+                method_name=method_name,
+                oos_samples=oos_rows,
+                folds=fold_windows,
+                purge_days=purge_days,
+            )
+            method_cal_reports[method_name] = method_report
+            variant_overrides[(method_name, var_spec.id)] = best_variant
+
+        uncertainty_variables[var_spec.id] = VariableUncertaintyCalibration(
+            variable=VariableMetadata(
+                id=var_spec.id,
+                api_key=var_spec.api_key,
+                label=var_spec.label,
+                unit=var_spec.unit,
+            ),
+            methods=method_cal_reports,
+        )
+
+    final_calibrator = ConformalUncertaintyCalibrator().fit(
+        all_cal_samples,
+        variant_overrides=variant_overrides,
+    )
 
     eval_dates = [
         fold.test_start_date
@@ -318,9 +394,14 @@ def train_and_save_artifacts(
         for fold in var_bench.folds
     ]
 
+    cal_eval_dates = [f.test_start_date for f in folds[1:]] + [f.test_end_date for f in folds[1:]]
+    cal_eval_min = min(cal_eval_dates) if cal_eval_dates else min(eval_dates)
+    cal_eval_max = max(cal_eval_dates) if cal_eval_dates else max(eval_dates)
+
+    now_utc = datetime.now(timezone.utc)
     report = MLBenchmarkResponse(
         model_version="adaptive_v1",
-        trained_at_utc=datetime.now(timezone.utc),
+        trained_at_utc=now_utc,
         forecast_provider=resolved_provider,
         observation_source=resolved_obs_source,
         dataset_date_min=min_valid_date,
@@ -333,14 +414,29 @@ def train_and_save_artifacts(
         fold_count=len(folds),
         variables=var_benchmarks,
     )
+    uncertainty_report = UncertaintyCalibrationResponse(
+        model_version="adaptive_v1",
+        calibrated_at_utc=now_utc,
+        forecast_provider=resolved_provider,
+        observation_source=resolved_obs_source,
+        evaluation_date_min=cal_eval_min,
+        evaluation_date_max=cal_eval_max,
+        purge_gap_days=purge_days,
+        variables=uncertainty_variables,
+    )
 
     save_adaptive_bundle(
         artifacts_dir=target_dir,
         simplex_models=simplex_models,
         gbr_models=gbr_models,
     )
+    save_uncertainty_calibrator(artifacts_dir=target_dir, calibrator=final_calibrator)
     (target_dir / "metrics_report.json").write_text(
         report.model_dump_json(indent=2),
+        encoding="utf-8",
+    )
+    (target_dir / "uncertainty_report.json").write_text(
+        uncertainty_report.model_dump_json(indent=2),
         encoding="utf-8",
     )
     return report, simplex_models, gbr_models
@@ -422,6 +518,28 @@ async def _main() -> int:
             for m in sorted(MODEL_IDS, key=lambda mid: global_entry.weights[mid], reverse=True)
         )
         print(f"Learned Global Simplex Weights (bias={global_entry.bias:+.3f}): {top_models}")
+
+    uncertainty_report = load_uncertainty_report(artifacts_dir=args.artifacts_dir)
+    print(
+        f"\nM12 Uncertainty Calibration ({uncertainty_report.evaluation_date_min}..{uncertainty_report.evaluation_date_max})"
+    )
+    print(
+        f"{'VAR':<6} {'METHOD':<24} {'VARIANT':<28} {'RAW_COV':<9} "
+        f"{'COV80':<8} {'W80':<8} {'COV95':<8} {'W95':<8} {'PINBALL80'}"
+    )
+    for var_id, var_cal in uncertainty_report.variables.items():
+        for method_name, m_cal in var_cal.methods.items():
+            ov = m_cal.overall
+            raw_s = f"{ov.raw_spread_coverage:.3f}" if ov.raw_spread_coverage is not None else "-"
+            c80_s = f"{ov.coverage_80:.3f}" if ov.coverage_80 is not None else "-"
+            w80_s = f"{ov.mean_width_80:.3f}" if ov.mean_width_80 is not None else "-"
+            c95_s = f"{ov.coverage_95:.3f}" if ov.coverage_95 is not None else "-"
+            w95_s = f"{ov.mean_width_95:.3f}" if ov.mean_width_95 is not None else "-"
+            p80_s = f"{ov.pinball_loss_80:.3f}" if ov.pinball_loss_80 is not None else "-"
+            print(
+                f"{var_id:<6} {method_name:<24} {m_cal.selected_variant:<28} {raw_s:<9} "
+                f"{c80_s:<8} {w80_s:<8} {c95_s:<8} {w95_s:<8} {p80_s}"
+            )
 
     return 0
 

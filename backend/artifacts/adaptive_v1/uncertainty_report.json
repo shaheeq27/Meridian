@@ -1,0 +1,707 @@
+{
+  "model_version": "adaptive_v1",
+  "calibrated_at_utc": "2026-12-08T14:54:46.821670Z",
+  "forecast_provider": "open_meteo_previous_runs",
+  "observation_source": "open_meteo_era5_reanalysis",
+  "evaluation_date_min": "2026-05-08",
+  "evaluation_date_max": "2026-12-02",
+  "purge_gap_days": 7,
+  "variables": {
+    "rain": {
+      "variable": {
+        "id": "rain",
+        "api_key": "precipitation_sum",
+        "label": "Rainfall",
+        "unit": "mm"
+      },
+      "methods": {
+        "consensus_mad_baseline": {
+          "method": "consensus_mad_baseline",
+          "selected_variant": "conformal_spread_scaled",
+          "overall": {
+            "lead_bucket": "all",
+            "sample_count": 7315,
+            "raw_spread_coverage": 0.7982228298017772,
+            "coverage_80": 0.7790840738209159,
+            "mean_width_80": 13.03358504467689,
+            "coverage_95": 0.9528366370471634,
+            "mean_width_95": 33.28417932160023,
+            "pinball_loss_80": 1.238504743388303
+          },
+          "by_lead_bucket": [
+            {
+              "lead_bucket": "0-1",
+              "sample_count": 2090,
+              "raw_spread_coverage": 0.8253588516746412,
+              "coverage_80": 0.7588516746411483,
+              "mean_width_80": 10.135264999004418,
+              "coverage_95": 0.9550239234449761,
+              "mean_width_95": 27.50255062122298,
+              "pinball_loss_80": 0.9121270428925414
+            },
+            {
+              "lead_bucket": "2-3",
+              "sample_count": 2090,
+              "raw_spread_coverage": 0.7827751196172249,
+              "coverage_80": 0.7851674641148325,
+              "mean_width_80": 13.171583135759965,
+              "coverage_95": 0.9545454545454546,
+              "mean_width_95": 34.87704930322609,
+              "pinball_loss_80": 1.2690976822455735
+            },
+            {
+              "lead_bucket": "4-6",
+              "sample_count": 3135,
+              "raw_spread_coverage": 0.7904306220095694,
+              "coverage_80": 0.7885167464114833,
+              "mean_width_80": 14.873799681069817,
+              "coverage_95": 0.9502392344497608,
+              "mean_width_95": 36.076685134101155,
+              "pinball_loss_80": 1.4356945844806324
+            }
+          ],
+          "variant_comparison": [
+            {
+              "variant": "conformal_residual_quantiles",
+              "overall": {
+                "lead_bucket": "all",
+                "sample_count": 7315,
+                "raw_spread_coverage": 0.7982228298017772,
+                "coverage_80": 0.7108680792891319,
+                "mean_width_80": 7.25947886527087,
+                "coverage_95": 0.9037593984962407,
+                "mean_width_95": 21.976080710656372,
+                "pinball_loss_80": 1.6574526428675722
+              }
+            },
+            {
+              "variant": "conformal_spread_scaled",
+              "overall": {
+                "lead_bucket": "all",
+                "sample_count": 7315,
+                "raw_spread_coverage": 0.7982228298017772,
+                "coverage_80": 0.7790840738209159,
+                "mean_width_80": 13.03358504467689,
+                "coverage_95": 0.9528366370471634,
+                "mean_width_95": 33.28417932160023,
+                "pinball_loss_80": 1.238504743388303
+              }
+            }
+          ]
+        },
+        "adaptive_simplex_ml": {
+          "method": "adaptive_simplex_ml",
+          "selected_variant": "conformal_spread_scaled",
+          "overall": {
+            "lead_bucket": "all",
+            "sample_count": 7315,
+            "raw_spread_coverage": 0.7982228298017772,
+            "coverage_80": 0.8051948051948052,
+            "mean_width_80": 12.647192395393024,
+            "coverage_95": 0.9629528366370471,
+            "mean_width_95": 32.33484289483212,
+            "pinball_loss_80": 1.2052814605286057
+          },
+          "by_lead_bucket": [
+            {
+              "lead_bucket": "0-1",
+              "sample_count": 2090,
+              "raw_spread_coverage": 0.8253588516746412,
+              "coverage_80": 0.792822966507177,
+              "mean_width_80": 9.889074973656143,
+              "coverage_95": 0.9650717703349282,
+              "mean_width_95": 26.644896152296457,
+              "pinball_loss_80": 0.8586391373963969
+            },
+            {
+              "lead_bucket": "2-3",
+              "sample_count": 2090,
+              "raw_spread_coverage": 0.7827751196172249,
+              "coverage_80": 0.7947368421052632,
+              "mean_width_80": 12.932666121179167,
+              "coverage_95": 0.9655502392344497,
+              "mean_width_95": 34.16517053059509,
+              "pinball_loss_80": 1.215905237319161
+            },
+            {
+              "lead_bucket": "4-6",
+              "sample_count": 3135,
+              "raw_spread_coverage": 0.7904306220095694,
+              "coverage_80": 0.820414673046252,
+              "mean_width_80": 14.29562152602685,
+              "coverage_95": 0.9598086124401913,
+              "mean_width_95": 34.90792229934725,
+              "pinball_loss_80": 1.4292938247563673
+            }
+          ],
+          "variant_comparison": [
+            {
+              "variant": "conformal_residual_quantiles",
+              "overall": {
+                "lead_bucket": "all",
+                "sample_count": 7315,
+                "raw_spread_coverage": 0.7982228298017772,
+                "coverage_80": 0.7146958304853042,
+                "mean_width_80": 6.962936658679959,
+                "coverage_95": 0.9077238550922762,
+                "mean_width_95": 20.063737932579727,
+                "pinball_loss_80": 1.5691760778834092
+              }
+            },
+            {
+              "variant": "conformal_spread_scaled",
+              "overall": {
+                "lead_bucket": "all",
+                "sample_count": 7315,
+                "raw_spread_coverage": 0.7982228298017772,
+                "coverage_80": 0.8051948051948052,
+                "mean_width_80": 12.647192395393024,
+                "coverage_95": 0.9629528366370471,
+                "mean_width_95": 32.33484289483212,
+                "pinball_loss_80": 1.2052814605286057
+              }
+            }
+          ]
+        },
+        "hist_gbr_ml": {
+          "method": "hist_gbr_ml",
+          "selected_variant": "conformal_spread_scaled",
+          "overall": {
+            "lead_bucket": "all",
+            "sample_count": 7315,
+            "raw_spread_coverage": 0.7982228298017772,
+            "coverage_80": 0.7916609706083391,
+            "mean_width_80": 13.208211316677072,
+            "coverage_95": 0.9552973342447026,
+            "mean_width_95": 32.95068810005296,
+            "pinball_loss_80": 1.2792621483242212
+          },
+          "by_lead_bucket": [
+            {
+              "lead_bucket": "0-1",
+              "sample_count": 2090,
+              "raw_spread_coverage": 0.8253588516746412,
+              "coverage_80": 0.7947368421052632,
+              "mean_width_80": 11.46822341461258,
+              "coverage_95": 0.9511961722488038,
+              "mean_width_95": 28.16944749539526,
+              "pinball_loss_80": 1.0124339724076996
+            },
+            {
+              "lead_bucket": "2-3",
+              "sample_count": 2090,
+              "raw_spread_coverage": 0.7827751196172249,
+              "coverage_80": 0.7851674641148325,
+              "mean_width_80": 12.99041830016295,
+              "coverage_95": 0.9622009569377991,
+              "mean_width_95": 33.544033121520705,
+              "pinball_loss_80": 1.2934648133001465
+            },
+            {
+              "lead_bucket": "4-6",
+              "sample_count": 3135,
+              "raw_spread_coverage": 0.7904306220095694,
+              "coverage_80": 0.793939393939394,
+              "mean_width_80": 14.513398595729479,
+              "coverage_95": 0.9534290271132376,
+              "mean_width_95": 35.742618488846254,
+              "pinball_loss_80": 1.4476791556179678
+            }
+          ],
+          "variant_comparison": [
+            {
+              "variant": "conformal_residual_quantiles",
+              "overall": {
+                "lead_bucket": "all",
+                "sample_count": 7315,
+                "raw_spread_coverage": 0.7982228298017772,
+                "coverage_80": 0.6993848257006152,
+                "mean_width_80": 7.867466542954607,
+                "coverage_95": 0.9208475734791525,
+                "mean_width_95": 25.923854384920197,
+                "pinball_loss_80": 1.8206370269242045
+              }
+            },
+            {
+              "variant": "conformal_spread_scaled",
+              "overall": {
+                "lead_bucket": "all",
+                "sample_count": 7315,
+                "raw_spread_coverage": 0.7982228298017772,
+                "coverage_80": 0.7916609706083391,
+                "mean_width_80": 13.208211316677072,
+                "coverage_95": 0.9552973342447026,
+                "mean_width_95": 32.95068810005296,
+                "pinball_loss_80": 1.2792621483242212
+              }
+            }
+          ]
+        }
+      }
+    },
+    "temp": {
+      "variable": {
+        "id": "temp",
+        "api_key": "temperature_2m_max",
+        "label": "Max temp",
+        "unit": "°C"
+      },
+      "methods": {
+        "consensus_mad_baseline": {
+          "method": "consensus_mad_baseline",
+          "selected_variant": "conformal_residual_quantiles",
+          "overall": {
+            "lead_bucket": "all",
+            "sample_count": 7315,
+            "raw_spread_coverage": 0.8929596719070403,
+            "coverage_80": 0.8107997265892003,
+            "mean_width_80": 2.922146795543881,
+            "coverage_95": 0.9598086124401913,
+            "mean_width_95": 5.118974514359395,
+            "pinball_loss_80": 0.21156852424843822
+          },
+          "by_lead_bucket": [
+            {
+              "lead_bucket": "0-1",
+              "sample_count": 2090,
+              "raw_spread_coverage": 0.9052631578947369,
+              "coverage_80": 0.8129186602870814,
+              "mean_width_80": 2.098004361412649,
+              "coverage_95": 0.9650717703349282,
+              "mean_width_95": 3.8136801702642154,
+              "pinball_loss_80": 0.1555369446596376
+            },
+            {
+              "lead_bucket": "2-3",
+              "sample_count": 2090,
+              "raw_spread_coverage": 0.9009569377990431,
+              "coverage_80": 0.8186602870813398,
+              "mean_width_80": 2.930248372360188,
+              "coverage_95": 0.9626794258373206,
+              "mean_width_95": 5.14894552942534,
+              "pinball_loss_80": 0.21092412177003372
+            },
+            {
+              "lead_bucket": "4-6",
+              "sample_count": 3135,
+              "raw_spread_coverage": 0.8794258373205741,
+              "coverage_80": 0.8041467304625199,
+              "mean_width_80": 3.466174033753832,
+              "coverage_95": 0.9543859649122807,
+              "mean_width_95": 5.969190067045552,
+              "pinball_loss_80": 0.2493525122932402
+            }
+          ],
+          "variant_comparison": [
+            {
+              "variant": "conformal_residual_quantiles",
+              "overall": {
+                "lead_bucket": "all",
+                "sample_count": 7315,
+                "raw_spread_coverage": 0.8929596719070403,
+                "coverage_80": 0.8107997265892003,
+                "mean_width_80": 2.922146795543881,
+                "coverage_95": 0.9598086124401913,
+                "mean_width_95": 5.118974514359395,
+                "pinball_loss_80": 0.21156852424843822
+              }
+            },
+            {
+              "variant": "conformal_spread_scaled",
+              "overall": {
+                "lead_bucket": "all",
+                "sample_count": 7315,
+                "raw_spread_coverage": 0.8929596719070403,
+                "coverage_80": 0.7408065618591935,
+                "mean_width_80": 2.55292336552563,
+                "coverage_95": 0.9372522214627478,
+                "mean_width_95": 4.568659734026076,
+                "pinball_loss_80": 0.20307150064685528
+              }
+            }
+          ]
+        },
+        "adaptive_simplex_ml": {
+          "method": "adaptive_simplex_ml",
+          "selected_variant": "conformal_residual_quantiles",
+          "overall": {
+            "lead_bucket": "all",
+            "sample_count": 7315,
+            "raw_spread_coverage": 0.8929596719070403,
+            "coverage_80": 0.7911141490088859,
+            "mean_width_80": 2.6455639500004438,
+            "coverage_95": 0.946138072453862,
+            "mean_width_95": 4.693148349149252,
+            "pinball_loss_80": 0.20489453004886513
+          },
+          "by_lead_bucket": [
+            {
+              "lead_bucket": "0-1",
+              "sample_count": 2090,
+              "raw_spread_coverage": 0.9052631578947369,
+              "coverage_80": 0.7899521531100478,
+              "mean_width_80": 1.8472215591751393,
+              "coverage_95": 0.9444976076555024,
+              "mean_width_95": 3.4733062089458353,
+              "pinball_loss_80": 0.14909831026780293
+            },
+            {
+              "lead_bucket": "2-3",
+              "sample_count": 2090,
+              "raw_spread_coverage": 0.9009569377990431,
+              "coverage_80": 0.7947368421052632,
+              "mean_width_80": 2.617446576614837,
+              "coverage_95": 0.9511961722488038,
+              "mean_width_95": 4.740785419751743,
+              "pinball_loss_80": 0.20242382716352414
+            },
+            {
+              "lead_bucket": "4-6",
+              "sample_count": 3135,
+              "raw_spread_coverage": 0.8794258373205741,
+              "coverage_80": 0.7894736842105263,
+              "mean_width_80": 3.1965371261410516,
+              "coverage_95": 0.9438596491228071,
+              "mean_width_95": 5.474618395549868,
+              "pinball_loss_80": 0.24373914515980302
+            }
+          ],
+          "variant_comparison": [
+            {
+              "variant": "conformal_residual_quantiles",
+              "overall": {
+                "lead_bucket": "all",
+                "sample_count": 7315,
+                "raw_spread_coverage": 0.8929596719070403,
+                "coverage_80": 0.7911141490088859,
+                "mean_width_80": 2.6455639500004438,
+                "coverage_95": 0.946138072453862,
+                "mean_width_95": 4.693148349149252,
+                "pinball_loss_80": 0.20489453004886513
+              }
+            },
+            {
+              "variant": "conformal_spread_scaled",
+              "overall": {
+                "lead_bucket": "all",
+                "sample_count": 7315,
+                "raw_spread_coverage": 0.8929596719070403,
+                "coverage_80": 0.7542036910457963,
+                "mean_width_80": 2.4273558757464535,
+                "coverage_95": 0.9362952836637047,
+                "mean_width_95": 4.376077821513286,
+                "pinball_loss_80": 0.1942912110544176
+              }
+            }
+          ]
+        },
+        "hist_gbr_ml": {
+          "method": "hist_gbr_ml",
+          "selected_variant": "conformal_residual_quantiles",
+          "overall": {
+            "lead_bucket": "all",
+            "sample_count": 7315,
+            "raw_spread_coverage": 0.8929596719070403,
+            "coverage_80": 0.8777853725222147,
+            "mean_width_80": 3.41738185489856,
+            "coverage_95": 0.9792207792207792,
+            "mean_width_95": 6.282238639094623,
+            "pinball_loss_80": 0.2143079553874014
+          },
+          "by_lead_bucket": [
+            {
+              "lead_bucket": "0-1",
+              "sample_count": 2090,
+              "raw_spread_coverage": 0.9052631578947369,
+              "coverage_80": 0.8736842105263158,
+              "mean_width_80": 2.4902077443550774,
+              "coverage_95": 0.9794258373205742,
+              "mean_width_95": 4.709257059605915,
+              "pinball_loss_80": 0.16089247358898814
+            },
+            {
+              "lead_bucket": "2-3",
+              "sample_count": 2090,
+              "raw_spread_coverage": 0.9009569377990431,
+              "coverage_80": 0.8808612440191388,
+              "mean_width_80": 3.3288046443106682,
+              "coverage_95": 0.9813397129186603,
+              "mean_width_95": 5.7129265434587815,
+              "pinball_loss_80": 0.20557999232466057
+            },
+            {
+              "lead_bucket": "4-6",
+              "sample_count": 3135,
+              "raw_spread_coverage": 0.8794258373205741,
+              "coverage_80": 0.8784688995215311,
+              "mean_width_80": 4.094549402319476,
+              "coverage_95": 0.9776714513556619,
+              "mean_width_95": 7.710434422510989,
+              "pinball_loss_80": 0.25573691862821324
+            }
+          ],
+          "variant_comparison": [
+            {
+              "variant": "conformal_residual_quantiles",
+              "overall": {
+                "lead_bucket": "all",
+                "sample_count": 7315,
+                "raw_spread_coverage": 0.8929596719070403,
+                "coverage_80": 0.8777853725222147,
+                "mean_width_80": 3.41738185489856,
+                "coverage_95": 0.9792207792207792,
+                "mean_width_95": 6.282238639094623,
+                "pinball_loss_80": 0.2143079553874014
+              }
+            },
+            {
+              "variant": "conformal_spread_scaled",
+              "overall": {
+                "lead_bucket": "all",
+                "sample_count": 7315,
+                "raw_spread_coverage": 0.8929596719070403,
+                "coverage_80": 0.8354066985645933,
+                "mean_width_80": 3.354802071326255,
+                "coverage_95": 0.9718386876281613,
+                "mean_width_95": 7.035856618359446,
+                "pinball_loss_80": 0.2158158717214188
+              }
+            }
+          ]
+        }
+      }
+    },
+    "wind": {
+      "variable": {
+        "id": "wind",
+        "api_key": "wind_speed_10m_max",
+        "label": "Max wind",
+        "unit": "km/h"
+      },
+      "methods": {
+        "consensus_mad_baseline": {
+          "method": "consensus_mad_baseline",
+          "selected_variant": "conformal_spread_scaled",
+          "overall": {
+            "lead_bucket": "all",
+            "sample_count": 7315,
+            "raw_spread_coverage": 0.8918660287081339,
+            "coverage_80": 0.802323991797676,
+            "mean_width_80": 7.856268513750194,
+            "coverage_95": 0.9619958988380041,
+            "mean_width_95": 13.286491891075991,
+            "pinball_loss_80": 0.5328308303590391
+          },
+          "by_lead_bucket": [
+            {
+              "lead_bucket": "0-1",
+              "sample_count": 2090,
+              "raw_spread_coverage": 0.9138755980861244,
+              "coverage_80": 0.7832535885167464,
+              "mean_width_80": 6.480433439553295,
+              "coverage_95": 0.9550239234449761,
+              "mean_width_95": 10.748177627224127,
+              "pinball_loss_80": 0.4530092956658158
+            },
+            {
+              "lead_bucket": "2-3",
+              "sample_count": 2090,
+              "raw_spread_coverage": 0.8918660287081339,
+              "coverage_80": 0.8038277511961722,
+              "mean_width_80": 7.872960481380634,
+              "coverage_95": 0.9631578947368421,
+              "mean_width_95": 13.458402746978212,
+              "pinball_loss_80": 0.5330228882844253
+            },
+            {
+              "lead_bucket": "4-6",
+              "sample_count": 3135,
+              "raw_spread_coverage": 0.8771929824561403,
+              "coverage_80": 0.8140350877192982,
+              "mean_width_80": 8.762363918127834,
+              "coverage_95": 0.9658692185007974,
+              "mean_width_95": 14.86409416304242,
+              "pinball_loss_80": 0.5859171482042503
+            }
+          ],
+          "variant_comparison": [
+            {
+              "variant": "conformal_residual_quantiles",
+              "overall": {
+                "lead_bucket": "all",
+                "sample_count": 7315,
+                "raw_spread_coverage": 0.8918660287081339,
+                "coverage_80": 0.8237867395762133,
+                "mean_width_80": 8.101413752385339,
+                "coverage_95": 0.9525632262474367,
+                "mean_width_95": 12.714999934196554,
+                "pinball_loss_80": 0.5539940779874104
+              }
+            },
+            {
+              "variant": "conformal_spread_scaled",
+              "overall": {
+                "lead_bucket": "all",
+                "sample_count": 7315,
+                "raw_spread_coverage": 0.8918660287081339,
+                "coverage_80": 0.802323991797676,
+                "mean_width_80": 7.856268513750194,
+                "coverage_95": 0.9619958988380041,
+                "mean_width_95": 13.286491891075991,
+                "pinball_loss_80": 0.5328308303590391
+              }
+            }
+          ]
+        },
+        "adaptive_simplex_ml": {
+          "method": "adaptive_simplex_ml",
+          "selected_variant": "conformal_residual_quantiles",
+          "overall": {
+            "lead_bucket": "all",
+            "sample_count": 7315,
+            "raw_spread_coverage": 0.8918660287081339,
+            "coverage_80": 0.8041011619958989,
+            "mean_width_80": 5.892149750618671,
+            "coverage_95": 0.960082023239918,
+            "mean_width_95": 10.347780170403627,
+            "pinball_loss_80": 0.4478872918878652
+          },
+          "by_lead_bucket": [
+            {
+              "lead_bucket": "0-1",
+              "sample_count": 2090,
+              "raw_spread_coverage": 0.9138755980861244,
+              "coverage_80": 0.8148325358851675,
+              "mean_width_80": 4.9833016298273325,
+              "coverage_95": 0.9626794258373206,
+              "mean_width_95": 9.008027944061022,
+              "pinball_loss_80": 0.3830069177590607
+            },
+            {
+              "lead_bucket": "2-3",
+              "sample_count": 2090,
+              "raw_spread_coverage": 0.8918660287081339,
+              "coverage_80": 0.816267942583732,
+              "mean_width_80": 6.117943044544477,
+              "coverage_95": 0.9650717703349282,
+              "mean_width_95": 10.562271136695893,
+              "pinball_loss_80": 0.4433474461818235
+            },
+            {
+              "lead_bucket": "4-6",
+              "sample_count": 3135,
+              "raw_spread_coverage": 0.8771929824561403,
+              "coverage_80": 0.7888357256778309,
+              "mean_width_80": 6.347519635195692,
+              "coverage_95": 0.9550239234449761,
+              "mean_width_95": 11.09795434377052,
+              "pinball_loss_80": 0.49416743844439054
+            }
+          ],
+          "variant_comparison": [
+            {
+              "variant": "conformal_residual_quantiles",
+              "overall": {
+                "lead_bucket": "all",
+                "sample_count": 7315,
+                "raw_spread_coverage": 0.8918660287081339,
+                "coverage_80": 0.8041011619958989,
+                "mean_width_80": 5.892149750618671,
+                "coverage_95": 0.960082023239918,
+                "mean_width_95": 10.347780170403627,
+                "pinball_loss_80": 0.4478872918878652
+              }
+            },
+            {
+              "variant": "conformal_spread_scaled",
+              "overall": {
+                "lead_bucket": "all",
+                "sample_count": 7315,
+                "raw_spread_coverage": 0.8918660287081339,
+                "coverage_80": 0.7513328776486671,
+                "mean_width_80": 5.766854120429968,
+                "coverage_95": 0.9436773752563227,
+                "mean_width_95": 11.042762236695374,
+                "pinball_loss_80": 0.45629300980999693
+              }
+            }
+          ]
+        },
+        "hist_gbr_ml": {
+          "method": "hist_gbr_ml",
+          "selected_variant": "conformal_residual_quantiles",
+          "overall": {
+            "lead_bucket": "all",
+            "sample_count": 7315,
+            "raw_spread_coverage": 0.8918660287081339,
+            "coverage_80": 0.7804511278195488,
+            "mean_width_80": 6.004266723146139,
+            "coverage_95": 0.9380724538619275,
+            "mean_width_95": 10.267518840939863,
+            "pinball_loss_80": 0.4758845112426036
+          },
+          "by_lead_bucket": [
+            {
+              "lead_bucket": "0-1",
+              "sample_count": 2090,
+              "raw_spread_coverage": 0.9138755980861244,
+              "coverage_80": 0.7904306220095694,
+              "mean_width_80": 5.189571851237609,
+              "coverage_95": 0.9320574162679426,
+              "mean_width_95": 9.004233496704359,
+              "pinball_loss_80": 0.42132846088046394
+            },
+            {
+              "lead_bucket": "2-3",
+              "sample_count": 2090,
+              "raw_spread_coverage": 0.8918660287081339,
+              "coverage_80": 0.7803827751196172,
+              "mean_width_80": 6.095805863233286,
+              "coverage_95": 0.9430622009569378,
+              "mean_width_95": 10.55231689719916,
+              "pinball_loss_80": 0.47691429903486626
+            },
+            {
+              "lead_bucket": "4-6",
+              "sample_count": 3135,
+              "raw_spread_coverage": 0.8771929824561403,
+              "coverage_80": 0.7738437001594897,
+              "mean_width_80": 6.486370544360394,
+              "coverage_95": 0.938755980861244,
+              "mean_width_95": 10.91984369959067,
+              "pinball_loss_80": 0.5115686862892465
+            }
+          ],
+          "variant_comparison": [
+            {
+              "variant": "conformal_residual_quantiles",
+              "overall": {
+                "lead_bucket": "all",
+                "sample_count": 7315,
+                "raw_spread_coverage": 0.8918660287081339,
+                "coverage_80": 0.7804511278195488,
+                "mean_width_80": 6.004266723146139,
+                "coverage_95": 0.9380724538619275,
+                "mean_width_95": 10.267518840939863,
+                "pinball_loss_80": 0.4758845112426036
+              }
+            },
+            {
+              "variant": "conformal_spread_scaled",
+              "overall": {
+                "lead_bucket": "all",
+                "sample_count": 7315,
+                "raw_spread_coverage": 0.8918660287081339,
+                "coverage_80": 0.7397129186602871,
+                "mean_width_80": 6.063705557147575,
+                "coverage_95": 0.9380724538619275,
+                "mean_width_95": 11.132884946671817,
+                "pinball_loss_80": 0.4843659003937661
+              }
+            }
+          ]
+        }
+      }
+    }
+  }
+}

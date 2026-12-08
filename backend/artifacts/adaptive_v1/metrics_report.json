@@ -1,6 +1,6 @@
 {
   "model_version": "adaptive_v1",
-  "trained_at_utc": "2026-12-08T13:56:16.366891Z",
+  "trained_at_utc": "2026-12-08T14:54:46.821670Z",
   "forecast_provider": "open_meteo_previous_runs",
   "observation_source": "open_meteo_era5_reanalysis",
   "dataset_date_min": "2026-01-01",

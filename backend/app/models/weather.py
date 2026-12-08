@@ -52,6 +52,18 @@ class ModelsCatalogResponse(BaseModel):
     variables: list[VariableMetadata]
 
 
+class UncertaintyInterval(BaseModel):
+    """Calibrated conformal prediction intervals for a daily forecast point."""
+
+    method: str
+    p10: float
+    p90: float
+    p025: float
+    p975: float
+    width_80: float
+    width_95: float
+
+
 class DailyBlendedPoint(BaseModel):
     """Single day of consensus-blended forecast output and inter-model spread."""
 
@@ -61,6 +73,7 @@ class DailyBlendedPoint(BaseModel):
     upper: float | None
     spread: float | None
     available_models: int
+    uncertainty: UncertaintyInterval | None = None
 
 
 class VariableForecast(BaseModel):
