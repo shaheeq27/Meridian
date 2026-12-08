@@ -1,15 +1,18 @@
 from datetime import date
+from pathlib import Path
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.config import get_settings
+from app.core.config import Settings, get_settings
 from app.data.database import execute_db_query, get_db_session
 from app.data.repository import ForecastHistoryRepository
 from app.data.verification_repository import VerificationRepository
 from app.forecasting.metrics import IMDSeason
+from app.forecasting.train_adaptive_models import load_benchmark_report
 from app.models.verification import (
+    MLBenchmarkResponse,
     VerificationByLeadTimeResponse,
     VerificationByRegionResponse,
     VerificationBySeasonResponse,
@@ -102,3 +105,18 @@ async def get_verification_by_season(
     """Return verification metrics grouped by IMD meteorological season."""
     repo = VerificationRepository(session)
     return await execute_db_query(repo.get_by_season(filters))
+
+
+@router.get("/ml-benchmark", response_model=MLBenchmarkResponse)
+async def get_ml_benchmark(
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> MLBenchmarkResponse:
+    """Return walk-forward out-of-sample ML benchmark metrics and learned simplex weights."""
+    artifacts_dir = Path(settings.adaptive_artifacts_dir) if settings.adaptive_artifacts_dir else None
+    try:
+        return load_benchmark_report(artifacts_dir=artifacts_dir)
+    except FileNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Adaptive ML benchmark report is not available yet.",
+        ) from exc

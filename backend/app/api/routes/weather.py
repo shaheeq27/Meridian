@@ -19,6 +19,7 @@ from app.core.exceptions import (
     UpstreamTimeoutError,
 )
 from app.models.weather import (
+    ForecastBlendingMethod,
     ForecastResponse,
     GeocodeResponse,
     ModelMetadata,
@@ -98,13 +99,21 @@ async def get_forecast(
     latitude: float = Query(..., ge=-90.0, le=90.0),
     longitude: float = Query(..., ge=-180.0, le=180.0),
     forecast_days: int = Query(7, ge=1, le=16),
+    blending_method: ForecastBlendingMethod = Query(BLENDING_METHOD),
 ) -> ForecastResponse:
-    """Fetch multi-model weather forecasts and compute the consensus baseline blend."""
+    """Fetch multi-model weather forecasts and compute consensus or adaptive ML output."""
     service = WeatherService(client=http_client, settings=settings)
-    return await _execute_upstream(
-        service.get_forecast(
-            latitude=latitude,
-            longitude=longitude,
-            forecast_days=forecast_days,
+    try:
+        return await _execute_upstream(
+            service.get_forecast(
+                latitude=latitude,
+                longitude=longitude,
+                forecast_days=forecast_days,
+                blending_method=blending_method,
+            )
         )
-    )
+    except FileNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=f"Adaptive ML model artifacts for '{blending_method}' are unavailable.",
+        ) from exc

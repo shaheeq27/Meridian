@@ -1,4 +1,5 @@
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
+from pathlib import Path
 
 import httpx
 
@@ -9,8 +10,17 @@ from app.core.config import (
     WEATHER_VARIABLES,
     Settings,
 )
+from app.forecasting.adaptive_weighting import (
+    blend_with_adaptive_artifact,
+    load_adaptive_model,
+)
 from app.forecasting.blending import blend_variable
-from app.models.weather import ForecastResponse, VariableForecast, VariableMetadata
+from app.models.weather import (
+    ForecastBlendingMethod,
+    ForecastResponse,
+    VariableForecast,
+    VariableMetadata,
+)
 from app.services.http_client import (
     extract_daily_object,
     fetch_open_meteo_json,
@@ -34,8 +44,21 @@ class WeatherService:
         latitude: float,
         longitude: float,
         forecast_days: int = 7,
+        blending_method: ForecastBlendingMethod = BLENDING_METHOD,
     ) -> ForecastResponse:
-        """Fetch multi-model daily forecasts and compute the consensus baseline blend."""
+        """Fetch multi-model daily forecasts and compute consensus or adaptive ML output."""
+        adaptive_models = None
+        if blending_method != BLENDING_METHOD:
+            artifacts_dir = (
+                Path(self._settings.adaptive_artifacts_dir)
+                if self._settings.adaptive_artifacts_dir
+                else None
+            )
+            adaptive_models = load_adaptive_model(
+                blending_method,
+                artifacts_dir=artifacts_dir,
+            )
+
         payload = await fetch_open_meteo_json(
             client=self._client,
             url=self._settings.open_meteo_forecast_url,
@@ -54,6 +77,7 @@ class WeatherService:
         daily, dates = extract_daily_object(payload, self._SERVICE_NAME)
         elevation = normalize_optional_float(payload.get("elevation"), "elevation", self._SERVICE_NAME)
         tz_name = normalize_optional_str(payload.get("timezone"), "timezone", self._SERVICE_NAME)
+        run_local_date = date.fromisoformat(dates[0])
 
         variables: dict[str, VariableForecast] = {}
         for var in WEATHER_VARIABLES:
@@ -66,11 +90,22 @@ class WeatherService:
                     series_key=series_key,
                 )
 
-            weights, blended_points = blend_variable(
-                dates=dates,
-                model_predictions=model_predictions,
-                priors=MODEL_PRIORS,
-            )
+            if adaptive_models is not None and var.id in adaptive_models:
+                weights, blended_points = blend_with_adaptive_artifact(
+                    variable_id=var.id,
+                    dates=dates,
+                    latitude=latitude,
+                    longitude=longitude,
+                    run_local_date=run_local_date,
+                    model_predictions=model_predictions,
+                    learner=adaptive_models[var.id],
+                )
+            else:
+                weights, blended_points = blend_variable(
+                    dates=dates,
+                    model_predictions=model_predictions,
+                    priors=MODEL_PRIORS,
+                )
 
             variables[var.id] = VariableForecast(
                 variable=VariableMetadata(
@@ -92,6 +127,6 @@ class WeatherService:
             retrieved_at=datetime.now(timezone.utc),
             forecast_days=len(dates),
             dates=dates,
-            blending_method=BLENDING_METHOD,
+            blending_method=blending_method,
             variables=variables,
         )

@@ -72,6 +72,13 @@ class VariableForecast(BaseModel):
     blended: list[DailyBlendedPoint]
 
 
+ForecastBlendingMethod = Literal[
+    "consensus_mad_baseline",
+    "adaptive_simplex_ml",
+    "hist_gbr_ml",
+]
+
+
 class ForecastResponse(BaseModel):
     """Multi-model forecast and consensus baseline output for a coordinate pair."""
 
@@ -82,5 +89,5 @@ class ForecastResponse(BaseModel):
     retrieved_at: datetime
     forecast_days: int
     dates: list[str]
-    blending_method: Literal["consensus_mad_baseline"]
+    blending_method: ForecastBlendingMethod
     variables: dict[str, VariableForecast]

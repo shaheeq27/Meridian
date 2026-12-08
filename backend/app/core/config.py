@@ -68,6 +68,7 @@ class Settings(BaseSettings):
     default_forecast_days: int = 7
     default_observation_source: str = "open_meteo_era5_reanalysis"
     observation_reanalysis_lag_days: int = 5
+    adaptive_artifacts_dir: str | None = None
     database_url: str = "postgresql+asyncpg://postgres@127.0.0.1:5432/meridian"
     test_database_url: str | None = None
     cors_origins: list[str] = [

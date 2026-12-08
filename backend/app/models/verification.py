@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, datetime
 from typing import Literal
 
 from pydantic import BaseModel
@@ -124,3 +124,83 @@ class VerificationBySeasonResponse(BaseModel):
     sample_count: int
     filters: VerificationFilters
     groups: list[SeasonVerificationGroup]
+
+
+class MLMethodMetricsRow(BaseModel):
+    """Out-of-sample verification metrics for one baseline or adaptive ML method."""
+
+    method: Literal[
+        "equal_weight_ensemble",
+        "consensus_mad_baseline",
+        "adaptive_simplex_ml",
+        "hist_gbr_ml",
+    ]
+    sample_count: int
+    rmse: float | None
+    mae: float | None
+    mbe: float | None
+    correlation: float | None
+
+
+class MLStratifiedMetrics(BaseModel):
+    """Out-of-sample method comparison for one stratum (season or lead time)."""
+
+    key: str
+    sample_count: int
+    methods: list[MLMethodMetricsRow]
+
+
+class MLFoldSummary(BaseModel):
+    """Diagnostics for a single walk-forward validation fold with 7-day purge gap."""
+
+    fold: int
+    cutoff_date: date
+    train_start_date: date
+    train_end_date: date
+    test_start_date: date
+    test_end_date: date
+    train_samples: int
+    test_samples: int
+    methods: list[MLMethodMetricsRow]
+
+
+class SimplexWeightEntry(BaseModel):
+    """Learned convex-combination weights and intercept for one scope or slice."""
+
+    scope: Literal["global", "region_lead_bucket"]
+    macro_region: str | None
+    lead_bucket: str | None
+    sample_count: int
+    bias: float
+    weights: dict[str, float]
+
+
+class VariableMLBenchmark(BaseModel):
+    """Full walk-forward out-of-sample benchmark and learned simplex weights per variable."""
+
+    variable: VariableMetadata
+    full_train_samples: int
+    out_of_sample_samples: int
+    overall: list[MLMethodMetricsRow]
+    by_season: list[MLStratifiedMetrics]
+    by_lead_time: list[MLStratifiedMetrics]
+    folds: list[MLFoldSummary]
+    learned_simplex_weights: list[SimplexWeightEntry]
+
+
+class MLBenchmarkResponse(BaseModel):
+    """Saved M11 walk-forward out-of-sample evaluation report and adaptive weights."""
+
+    model_version: str
+    trained_at_utc: datetime
+    forecast_provider: str
+    observation_source: str
+    dataset_date_min: date
+    dataset_date_max: date
+    evaluation_date_min: date
+    evaluation_date_max: date
+    min_train_days: int
+    purge_gap_days: int
+    test_window_days: int
+    fold_count: int
+    variables: dict[str, VariableMLBenchmark]
