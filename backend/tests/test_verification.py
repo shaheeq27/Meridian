@@ -21,7 +21,7 @@ from app.data.database import (
     create_session_factory,
     get_db_session,
 )
-from app.data.db_models import ForecastRunORM
+from app.data.db_models import BlendedForecastORM, ForecastRunORM, ModelPredictionORM
 from app.data.observation_repository import ObservationRepository
 from app.data.repository import ForecastHistoryRepository
 from app.data.seed_locations import seed_benchmark_locations
@@ -589,6 +589,187 @@ def test_backfill_previous_runs_idempotency_preserves_live_runs() -> None:
                     )
                 ).scalars().all()
                 assert list(providers) == ["open-meteo", "open_meteo_previous_runs"]
+        finally:
+            await engine.dispose()
+
+    asyncio.run(_run_test())
+
+
+def test_backfill_multi_chunk_seam_produces_complete_7_day_runs() -> None:
+    # 41-day span across the 31-day chunk boundary (2026-10-31 / 2026-11-01).
+    start = date(2026, 10, 1)
+    end = date(2026, 11, 10)
+    requested_windows: list[tuple[str, str]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        params = request.url.params
+        req_start = date.fromisoformat(params["start_date"])
+        req_end = date.fromisoformat(params["end_date"])
+        requested_windows.append((req_start.isoformat(), req_end.isoformat()))
+        days = [req_start + timedelta(days=offset) for offset in range((req_end - req_start).days + 1)]
+        return httpx.Response(200, json=_build_hourly_previous_runs_payload(dates=days, max_lead=6))
+
+    async def _run_test():
+        engine = create_async_engine_from_url(_get_test_db_url())
+        factory = create_session_factory(engine)
+        try:
+            async with factory() as session:
+                await seed_benchmark_locations(session)
+                await session.commit()
+
+            transport = httpx.MockTransport(handler)
+            async with httpx.AsyncClient(transport=transport) as http_client:
+                _batch_id, outcomes = await backfill_previous_runs(
+                    start_date=start,
+                    end_date=end,
+                    station_code="MAA",
+                    max_lead=6,
+                    http_client=http_client,
+                    session_factory=factory,
+                )
+
+            assert requested_windows == [
+                ("2026-10-01", "2026-10-31"),
+                ("2026-11-01", "2026-11-10"),
+            ]
+            assert len(outcomes) == 1
+            assert outcomes[0].status == "succeeded"
+
+            async with factory() as session:
+                runs = (
+                    await session.execute(
+                        select(ForecastRunORM)
+                        .where(ForecastRunORM.provider == "open_meteo_previous_runs")
+                        .order_by(ForecastRunORM.run_local_date.asc())
+                    )
+                ).scalars().all()
+                runs_by_date = {run.run_local_date: run for run in runs}
+
+                # Seam runs 2026-10-26..2026-11-01 sit across the 31-day boundary and must have all 7 leads.
+                for seam_day in range(26, 32):
+                    seam_date = date(2026, 10, seam_day)
+                    run = runs_by_date[seam_date]
+                    assert run.forecast_days == 7
+                    pred_leads = (
+                        await session.execute(
+                            select(ModelPredictionORM.lead_time_days)
+                            .where(
+                                ModelPredictionORM.run_id == run.id,
+                                ModelPredictionORM.variable_id == "temp",
+                                ModelPredictionORM.model_id == "ecmwf_ifs025",
+                            )
+                            .order_by(ModelPredictionORM.lead_time_days.asc())
+                        )
+                    ).scalars().all()
+                    assert list(pred_leads) == [0, 1, 2, 3, 4, 5, 6]
+        finally:
+            await engine.dispose()
+
+    asyncio.run(_run_test())
+
+
+def test_backfill_completes_partial_seam_runs_across_calls_and_retries_429() -> None:
+    attempt_counter = {"calls": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        attempt_counter["calls"] += 1
+        params = request.url.params
+        req_start = date.fromisoformat(params["start_date"])
+        req_end = date.fromisoformat(params["end_date"])
+        # Simulate transient 429 rate-limit on the second backfill's first request.
+        if req_start == date(2026, 11, 1) and attempt_counter["calls"] == 2:
+            return httpx.Response(429, json={"error": True, "reason": "Too many requests"})
+        days = [req_start + timedelta(days=offset) for offset in range((req_end - req_start).days + 1)]
+        return httpx.Response(200, json=_build_hourly_previous_runs_payload(dates=days, max_lead=6))
+
+    async def _run_test():
+        engine = create_async_engine_from_url(_get_test_db_url())
+        factory = create_session_factory(engine)
+        try:
+            async with factory() as session:
+                locations = await seed_benchmark_locations(session)
+                maa = next(loc for loc in locations if loc.station_code == "MAA")
+                hist_repo = ForecastHistoryRepository(session)
+                live_seam_forecast = _build_synthetic_forecast(
+                    latitude=maa.latitude,
+                    longitude=maa.longitude,
+                    run_local_date=date(2026, 10, 31),
+                    dates=[date(2026, 10, 31)],
+                    temp_models={m.id: [31.5] for m in FORECAST_MODELS},
+                )
+                live_run = await hist_repo.save_forecast_snapshot(
+                    location=maa,
+                    forecast=live_seam_forecast,
+                    batch_id=str(uuid.uuid4()),
+                    provider="open-meteo",
+                )
+                live_run_id = live_run.id
+                await session.commit()
+
+            transport = httpx.MockTransport(handler)
+            async with httpx.AsyncClient(transport=transport) as http_client:
+                # Call 1: only Oct -> leaves 2026-10-26..2026-10-31 partial (6..1 days).
+                _b1, oct_outcomes = await backfill_previous_runs(
+                    start_date=date(2026, 10, 26),
+                    end_date=date(2026, 10, 31),
+                    station_code="MAA",
+                    max_lead=6,
+                    http_client=http_client,
+                    session_factory=factory,
+                )
+                # Call 2: Nov -> completes 2026-10-26..2026-10-31 after retrying transient 429.
+                _b2, nov_outcomes = await backfill_previous_runs(
+                    start_date=date(2026, 11, 1),
+                    end_date=date(2026, 11, 10),
+                    station_code="MAA",
+                    max_lead=6,
+                    http_client=http_client,
+                    session_factory=factory,
+                )
+                # Call 3: re-running same Nov window is completely idempotent (0 inserted, 0 updated).
+                _b3, repeat_outcomes = await backfill_previous_runs(
+                    start_date=date(2026, 11, 1),
+                    end_date=date(2026, 11, 10),
+                    station_code="MAA",
+                    max_lead=6,
+                    http_client=http_client,
+                    session_factory=factory,
+                )
+
+            assert oct_outcomes[0].runs_inserted == 12  # Oct 20..31 reconstructed
+            assert nov_outcomes[0].runs_updated == 6  # Oct 26..31 completed across the seam
+            assert nov_outcomes[0].runs_inserted == 10  # Nov 1..10 inserted
+            assert repeat_outcomes[0].runs_inserted == 0
+            assert repeat_outcomes[0].runs_updated == 0
+            assert repeat_outcomes[0].runs_skipped == 16
+
+            async with factory() as session:
+                seam_run = (
+                    await session.execute(
+                        select(ForecastRunORM).where(
+                            ForecastRunORM.provider == "open_meteo_previous_runs",
+                            ForecastRunORM.run_local_date == date(2026, 10, 31),
+                        )
+                    )
+                ).scalar_one()
+                assert seam_run.forecast_days == 7
+
+                blended_leads = (
+                    await session.execute(
+                        select(BlendedForecastORM.lead_time_days)
+                        .where(
+                            BlendedForecastORM.run_id == seam_run.id,
+                            BlendedForecastORM.variable_id == "temp",
+                        )
+                        .order_by(BlendedForecastORM.lead_time_days.asc())
+                    )
+                ).scalars().all()
+                assert list(blended_leads) == [0, 1, 2, 3, 4, 5, 6]
+
+                # Live open-meteo run on 2026-10-31 remains completely untouched.
+                untouched_live = await session.get(ForecastRunORM, live_run_id)
+                assert untouched_live is not None
+                assert untouched_live.forecast_days == 1
         finally:
             await engine.dispose()
 
