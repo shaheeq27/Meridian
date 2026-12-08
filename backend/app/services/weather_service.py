@@ -1,9 +1,11 @@
 from datetime import date, datetime, timezone
 from pathlib import Path
+from typing import Any
 
 import httpx
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.cache import TTLCache
 from app.core.config import (
     BLENDING_METHOD,
     FORECAST_MODELS,
@@ -41,9 +43,15 @@ class WeatherService:
 
     _SERVICE_NAME = "Open-Meteo Forecast"
 
-    def __init__(self, client: httpx.AsyncClient, settings: Settings) -> None:
+    def __init__(
+        self,
+        client: httpx.AsyncClient,
+        settings: Settings,
+        cache: TTLCache[tuple[Any, ...], ForecastResponse] | None = None,
+    ) -> None:
         self._client = client
         self._settings = settings
+        self._cache = cache
 
     async def get_forecast(
         self,
@@ -68,6 +76,33 @@ class WeatherService:
                 artifacts_dir=artifacts_dir,
             )
         calibrator = load_uncertainty_calibrator(artifacts_dir=artifacts_dir)
+
+        cache = self._cache if self._settings.forecast_cache_ttl_seconds > 0 else None
+        cache_key = (
+            round(latitude, 3),
+            round(longitude, 3),
+            forecast_days,
+            blending_method,
+            include_intelligence,
+        )
+        if cache is not None:
+            cached = cache.get(cache_key)
+            if cached is not None:
+                has_non_null = any(
+                    pt.blended is not None
+                    for var_fc in cached.variables.values()
+                    for pt in var_fc.blended
+                )
+                has_unc = any(
+                    pt.uncertainty is not None
+                    for var_fc in cached.variables.values()
+                    for pt in var_fc.blended
+                )
+                calibrator_matches = (calibrator is None and not has_unc) or (
+                    calibrator is not None and (has_unc or not has_non_null)
+                )
+                if calibrator_matches:
+                    return cached
 
         payload = await fetch_open_meteo_json(
             client=self._client,
@@ -183,7 +218,7 @@ class WeatherService:
                 bias_offsets=bias_offsets,
             )
 
-        return ForecastResponse(
+        response = ForecastResponse(
             latitude=latitude,
             longitude=longitude,
             elevation=elevation,
@@ -195,3 +230,6 @@ class WeatherService:
             variables=variables,
             intelligence=intelligence,
         )
+        if cache is not None:
+            cache.set(cache_key, response)
+        return response

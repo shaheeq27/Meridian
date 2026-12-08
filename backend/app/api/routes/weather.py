@@ -1,10 +1,11 @@
 from collections.abc import Awaitable
-from typing import Annotated, TypeVar
+from typing import Annotated, Any, TypeVar
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.cache import TTLCache
 from app.core.config import (
     BLENDING_METHOD,
     FORECAST_MODELS,
@@ -13,7 +14,11 @@ from app.core.config import (
     Settings,
     get_settings,
 )
-from app.core.dependencies import get_http_client
+from app.core.dependencies import (
+    get_forecast_cache,
+    get_geocode_cache,
+    get_http_client,
+)
 from app.core.exceptions import (
     MalformedUpstreamResponseError,
     UpstreamServiceError,
@@ -79,6 +84,7 @@ async def list_models(
 async def geocode_location(
     http_client: Annotated[httpx.AsyncClient, Depends(get_http_client)],
     settings: Annotated[Settings, Depends(get_settings)],
+    geocode_cache: Annotated[TTLCache[tuple[Any, ...], GeocodeResponse] | None, Depends(get_geocode_cache)],
     name: str = Query(..., min_length=2, max_length=120),
     count: int = Query(6, ge=1, le=10),
     language: str = Query("en", min_length=2, max_length=10),
@@ -90,7 +96,7 @@ async def geocode_location(
             detail="Query parameter 'name' must contain at least 2 non-whitespace characters.",
         )
 
-    service = GeocodingService(client=http_client, settings=settings)
+    service = GeocodingService(client=http_client, settings=settings, cache=geocode_cache)
     return await _execute_upstream(service.search(name=name, count=count, language=language))
 
 
@@ -99,6 +105,7 @@ async def get_forecast(
     http_client: Annotated[httpx.AsyncClient, Depends(get_http_client)],
     settings: Annotated[Settings, Depends(get_settings)],
     db_session: Annotated[AsyncSession | None, Depends(get_optional_db_session)],
+    forecast_cache: Annotated[TTLCache[tuple[Any, ...], ForecastResponse] | None, Depends(get_forecast_cache)],
     latitude: float = Query(..., ge=-90.0, le=90.0),
     longitude: float = Query(..., ge=-180.0, le=180.0),
     forecast_days: int = Query(7, ge=1, le=16),
@@ -106,7 +113,7 @@ async def get_forecast(
     include_intelligence: bool = Query(True),
 ) -> ForecastResponse:
     """Fetch multi-model weather forecasts and compute consensus or adaptive ML output."""
-    service = WeatherService(client=http_client, settings=settings)
+    service = WeatherService(client=http_client, settings=settings, cache=forecast_cache)
     try:
         return await _execute_upstream(
             service.get_forecast(

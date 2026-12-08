@@ -1,0 +1,23 @@
+services:
+  - type: web
+    name: meridian-api
+    runtime: docker
+    rootDir: backend
+    dockerfilePath: ./Dockerfile
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: CORS_ORIGINS
+        sync: false
+      - key: HTTP_TIMEOUT_SECONDS
+        value: "15.0"
+      - key: DEFAULT_FORECAST_DAYS
+        value: "7"
+      - key: FORECAST_CACHE_TTL_SECONDS
+        value: "900"
+      - key: GEOCODE_CACHE_TTL_SECONDS
+        value: "3600"
+      - key: CACHE_MAX_ENTRIES
+        value: "256"

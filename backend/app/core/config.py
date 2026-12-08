@@ -1,9 +1,11 @@
 from dataclasses import dataclass
 from functools import lru_cache
+import json
 from pathlib import Path
-from typing import Final, Literal
+from typing import Annotated, Any, Final, Literal
 
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic import Field, field_validator
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 _BACKEND_DIR = Path(__file__).resolve().parents[2]
 _ENV_FILE = _BACKEND_DIR / ".env"
@@ -69,14 +71,34 @@ class Settings(BaseSettings):
     default_observation_source: str = "open_meteo_era5_reanalysis"
     observation_reanalysis_lag_days: int = 5
     adaptive_artifacts_dir: str | None = None
+    forecast_cache_ttl_seconds: int = Field(default=900, ge=0)
+    geocode_cache_ttl_seconds: int = Field(default=3600, ge=0)
+    cache_max_entries: int = Field(default=256, ge=0)
     database_url: str = "postgresql+asyncpg://postgres@127.0.0.1:5432/meridian"
     test_database_url: str | None = None
-    cors_origins: list[str] = [
+    cors_origins: Annotated[list[str], NoDecode] = [
         "http://localhost:8443",
         "http://127.0.0.1:8443",
         "http://localhost:5173",
         "http://127.0.0.1:5173",
     ]
+
+    @field_validator("cors_origins", mode="before")
+    @classmethod
+    def _parse_cors_origins(cls, value: Any) -> list[str]:
+        if isinstance(value, str):
+            raw = value.strip()
+            if not raw:
+                return []
+            if raw.startswith("["):
+                parsed = json.loads(raw)
+                if not isinstance(parsed, list):
+                    raise ValueError("CORS_ORIGINS JSON must be an array of origin strings.")
+                return [str(item).strip() for item in parsed if str(item).strip()]
+            return [item.strip() for item in raw.split(",") if item.strip()]
+        if isinstance(value, (list, tuple, set)):
+            return [str(item).strip() for item in value if str(item).strip()]
+        raise ValueError("CORS_ORIGINS must be a JSON array or comma-separated string.")
 
 
 @lru_cache(maxsize=1)

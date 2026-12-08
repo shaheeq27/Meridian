@@ -497,20 +497,21 @@ def test_weather_forecast_intelligence_db_and_no_db_integration() -> None:
         assert resp_off.status_code == 200
         assert resp_off.json()["intelligence"] is None
 
-        # 4. DB unreachable -> still returns 200 OK with anomalies=None
-        async def _unreachable_db():
-            bad_engine = create_async_engine_from_url(
-                "postgresql+asyncpg://postgres@127.0.0.1:59999/does_not_exist"
-            )
-            bad_factory = create_session_factory(bad_engine)
-            try:
-                async with bad_factory() as session:
-                    yield session
-            finally:
-                await bad_engine.dispose()
+    # 4. DB unreachable (fresh lifespan cache) -> still returns 200 OK with anomalies=None
+    async def _unreachable_db():
+        bad_engine = create_async_engine_from_url(
+            "postgresql+asyncpg://postgres@127.0.0.1:59999/does_not_exist"
+        )
+        bad_factory = create_session_factory(bad_engine)
+        try:
+            async with bad_factory() as session:
+                yield session
+        finally:
+            await bad_engine.dispose()
 
-        app.dependency_overrides[get_db_session] = _unreachable_db
-        resp_no_db = client.get("/api/v1/weather/forecast", params={"latitude": 13.08, "longitude": 80.27})
+    app.dependency_overrides[get_db_session] = _unreachable_db
+    with TestClient(app) as no_db_client:
+        resp_no_db = no_db_client.get("/api/v1/weather/forecast", params={"latitude": 13.08, "longitude": 80.27})
         assert resp_no_db.status_code == 200
         no_db_intel = resp_no_db.json()["intelligence"]
         assert no_db_intel is not None
