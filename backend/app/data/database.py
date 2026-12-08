@@ -1,5 +1,6 @@
 from collections.abc import AsyncIterator, Awaitable
 from functools import lru_cache
+import inspect
 from typing import TypeVar
 
 from fastapi import HTTPException, Request, status
@@ -47,6 +48,46 @@ async def get_db_session(request: Request) -> AsyncIterator[AsyncSession]:
 
     async with session_factory() as session:
         yield session
+
+
+async def get_optional_db_session(request: Request) -> AsyncIterator[AsyncSession | None]:
+    """Yield a DB session when configured and reachable, or None when unavailable."""
+    override = request.app.dependency_overrides.get(get_db_session)
+    if override is not None:
+        sig = inspect.signature(override)
+        result = override(request) if len(sig.parameters) >= 1 else override()
+        if inspect.isasyncgen(result):
+            try:
+                session = await result.__anext__()
+            except (SQLAlchemyError, OSError, TimeoutError, StopAsyncIteration):
+                yield None
+                return
+            try:
+                yield session
+            finally:
+                await result.aclose()
+            return
+        if inspect.isawaitable(result):
+            try:
+                yield await result
+            except (SQLAlchemyError, OSError, TimeoutError):
+                yield None
+            return
+        yield result
+        return
+
+    session_factory: async_sessionmaker[AsyncSession] | None = getattr(
+        request.app.state, "db_session_factory", None
+    )
+    if session_factory is None:
+        yield None
+        return
+
+    try:
+        async with session_factory() as session:
+            yield session
+    except (SQLAlchemyError, OSError, TimeoutError):
+        yield None
 
 
 async def execute_db_query(call: Awaitable[_T]) -> _T:

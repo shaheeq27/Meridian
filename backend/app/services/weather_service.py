@@ -2,6 +2,7 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 
 import httpx
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import (
     BLENDING_METHOD,
@@ -10,11 +11,15 @@ from app.core.config import (
     WEATHER_VARIABLES,
     Settings,
 )
+from app.data.observation_repository import fetch_optional_seasonal_baseline
 from app.forecasting.adaptive_weighting import (
+    AdaptiveSimplexWeighter,
     blend_with_adaptive_artifact,
     load_adaptive_model,
 )
 from app.forecasting.blending import blend_variable
+from app.forecasting.intelligence import analyze_forecast_intelligence
+from app.forecasting.ml_dataset import resolve_nearest_macro_region
 from app.forecasting.uncertainty import load_uncertainty_calibrator
 from app.models.weather import (
     ForecastBlendingMethod,
@@ -46,6 +51,9 @@ class WeatherService:
         longitude: float,
         forecast_days: int = 7,
         blending_method: ForecastBlendingMethod = BLENDING_METHOD,
+        *,
+        include_intelligence: bool = True,
+        db_session: AsyncSession | None = None,
     ) -> ForecastResponse:
         """Fetch multi-model daily forecasts and compute consensus or adaptive ML output."""
         artifacts_dir = (
@@ -80,8 +88,10 @@ class WeatherService:
         elevation = normalize_optional_float(payload.get("elevation"), "elevation", self._SERVICE_NAME)
         tz_name = normalize_optional_str(payload.get("timezone"), "timezone", self._SERVICE_NAME)
         run_local_date = date.fromisoformat(dates[0])
+        macro_region = resolve_nearest_macro_region(latitude, longitude)
 
         variables: dict[str, VariableForecast] = {}
+        bias_offsets: dict[str, float | None] = {}
         for var in WEATHER_VARIABLES:
             model_predictions: dict[str, list[float | None]] = {}
             for model in FORECAST_MODELS:
@@ -93,6 +103,7 @@ class WeatherService:
                 )
 
             if adaptive_models is not None and var.id in adaptive_models:
+                learner = adaptive_models[var.id]
                 weights, blended_points = blend_with_adaptive_artifact(
                     variable_id=var.id,
                     dates=dates,
@@ -100,14 +111,29 @@ class WeatherService:
                     longitude=longitude,
                     run_local_date=run_local_date,
                     model_predictions=model_predictions,
-                    learner=adaptive_models[var.id],
+                    learner=learner,
                 )
+                if isinstance(learner, AdaptiveSimplexWeighter):
+                    applied_biases = [
+                        learner.resolve_params(
+                            macro_region,
+                            max(0, (date.fromisoformat(pt.date) - run_local_date).days),
+                        ).bias
+                        for pt in blended_points
+                        if pt.blended is not None
+                    ]
+                    bias_offsets[var.id] = (
+                        sum(applied_biases) / len(applied_biases) if applied_biases else None
+                    )
+                else:
+                    bias_offsets[var.id] = None
             else:
                 weights, blended_points = blend_variable(
                     dates=dates,
                     model_predictions=model_predictions,
                     priors=MODEL_PRIORS,
                 )
+                bias_offsets[var.id] = None
 
             if calibrator is not None:
                 blended_points = [
@@ -137,6 +163,26 @@ class WeatherService:
                 blended=blended_points,
             )
 
+        intelligence = None
+        if include_intelligence:
+            seasonal_baselines = await fetch_optional_seasonal_baseline(
+                db_session,
+                latitude=latitude,
+                longitude=longitude,
+                target_date=run_local_date,
+                observation_source=self._settings.default_observation_source,
+            )
+            intelligence = analyze_forecast_intelligence(
+                latitude=latitude,
+                longitude=longitude,
+                elevation=elevation,
+                dates=dates,
+                variables=variables,
+                blending_method=blending_method,
+                seasonal_baselines=seasonal_baselines,
+                bias_offsets=bias_offsets,
+            )
+
         return ForecastResponse(
             latitude=latitude,
             longitude=longitude,
@@ -147,4 +193,5 @@ class WeatherService:
             dates=dates,
             blending_method=blending_method,
             variables=variables,
+            intelligence=intelligence,
         )

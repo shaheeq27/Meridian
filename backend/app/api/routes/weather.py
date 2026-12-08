@@ -3,6 +3,7 @@ from typing import Annotated, TypeVar
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import (
     BLENDING_METHOD,
@@ -18,6 +19,7 @@ from app.core.exceptions import (
     UpstreamServiceError,
     UpstreamTimeoutError,
 )
+from app.data.database import get_optional_db_session
 from app.models.weather import (
     ForecastBlendingMethod,
     ForecastResponse,
@@ -96,10 +98,12 @@ async def geocode_location(
 async def get_forecast(
     http_client: Annotated[httpx.AsyncClient, Depends(get_http_client)],
     settings: Annotated[Settings, Depends(get_settings)],
+    db_session: Annotated[AsyncSession | None, Depends(get_optional_db_session)],
     latitude: float = Query(..., ge=-90.0, le=90.0),
     longitude: float = Query(..., ge=-180.0, le=180.0),
     forecast_days: int = Query(7, ge=1, le=16),
     blending_method: ForecastBlendingMethod = Query(BLENDING_METHOD),
+    include_intelligence: bool = Query(True),
 ) -> ForecastResponse:
     """Fetch multi-model weather forecasts and compute consensus or adaptive ML output."""
     service = WeatherService(client=http_client, settings=settings)
@@ -110,6 +114,8 @@ async def get_forecast(
                 longitude=longitude,
                 forecast_days=forecast_days,
                 blending_method=blending_method,
+                include_intelligence=include_intelligence,
+                db_session=db_session,
             )
         )
     except FileNotFoundError as exc:
