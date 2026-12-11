@@ -91,3 +91,22 @@ export const BENEFITS = [
   { k: 'Environmental', c: 'var(--color-saffron)', pts: ['Monitors land use and ecosystem health', 'Supports biodiversity conservation', 'Climate-change impact assessment', 'Progress toward net-zero goals'] },
   { k: 'Strategic', c: 'var(--color-tide)', pts: ['National disaster & weather resilience', 'Evidence-based policy and governance', 'Monitoring of critical infrastructure', 'Indian leadership in AI + Earth observation'] },
 ]
+
+export const STACK: readonly [string, string][] = [
+  [
+    'Data sources',
+    'Open-Meteo Multi-Model (ECMWF IFS, AIFS, GFS, ICON, UKMO, JMA) · ERA5 Reanalysis · Previous Model Runs · Geocoding',
+  ],
+  [
+    'Forecasting & ML',
+    'NumPy, SciPy (SLSQP Adaptive Simplex), scikit-learn (HistGBR), Split-Conformal Calibration, MAD Baseline',
+  ],
+  [
+    'Intelligence',
+    'Terrain-aware IMD Advisories, Model Disagreement & Outlier Detection, AI-vs-NWP Divergence, 2026 ERA5 Anomalies',
+  ],
+  ['Backend & API', 'Python 3.13, FastAPI, Uvicorn, Async HTTPX, Pydantic v2, Bounded TTL Cache'],
+  ['Storage', 'PostgreSQL 18, SQLAlchemy 2.0 (Async), asyncpg, Alembic'],
+  ['Interface', 'React 19, TypeScript, Vite 8, Tailwind CSS v4, Custom SVG Charts'],
+  ['Verification & Ops', 'Pytest (57 tests), Playwright E2E, Docker, Render, Vercel, GitHub Actions'],
+]

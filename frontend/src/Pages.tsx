@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { STACK } from './data'
 import { PAGES } from './Sidebar'
 
 export function PageHead({ index, kicker, title, lede }: { index: string; kicker: string; title: React.ReactNode; lede?: string }) {
@@ -13,46 +14,49 @@ export function PageHead({ index, kicker, title, lede }: { index: string; kicker
   )
 }
 
-const TEAM = [
-  { n: 'Team Lead', r: 'Product & ML architecture', f: 'Owns the meta-learner and blending strategy.', i: 'TL' },
-  { n: 'Data Engineer', r: 'Ingestion & preprocessing', f: 'GRIB/NetCDF pipelines, ESMF regridding, QC.', i: 'DE' },
-  { n: 'ML Engineer', r: 'Skill & weighting models', f: 'XGBoost / PyTorch weighting and verification.', i: 'ML' },
-  { n: 'Atmospheric Analyst', r: 'NWP & regime analysis', f: 'Monsoon regimes, IMD thresholds, validation.', i: 'AA' },
-  { n: 'Backend Engineer', r: 'APIs & infrastructure', f: 'FastAPI, PostGIS, Docker / Kubernetes.', i: 'BE' },
-  { n: 'Frontend Engineer', r: 'Dashboard & visualisation', f: 'Maps, charts, alerts and this interface.', i: 'FE' },
-]
-
-const STACK = [
-  ['Data sources', 'IMD, ECMWF, GFS, WRF, INSAT, Doppler radar, AWS'],
-  ['Processing', 'Python, xarray, pandas, Rasterio, GDAL, ESMF'],
-  ['Models', 'NWP + LSTM, Transformer, XGBoost ensembles'],
-  ['Backend & API', 'FastAPI, NetCDF / GRIB handling'],
-  ['Storage', 'PostgreSQL / PostGIS, MinIO object storage'],
-  ['Interface', 'React, Leaflet / Mapbox, Recharts / Plotly'],
-  ['Deployment', 'Docker, Kubernetes · AWS / GCP / on-prem'],
-]
-
 export function Team() {
   return (
     <div className="px-5 py-24 md:px-10 lg:py-28">
       <div className="mx-auto max-w-[1320px]">
-        <PageHead index="§ 09" kicker="Team" title={<>The people behind<br /><em className="text-saffron">Meridian.</em></>} lede="Six people across meteorology, data engineering and machine learning, building operational forecast guidance for India." />
-        <div className="grid gap-px overflow-hidden rounded-2xl border border-line bg-line sm:grid-cols-2 lg:grid-cols-3">
-          {TEAM.map((m) => (
-            <div key={m.n} className="group bg-ink p-8 transition hover:bg-ink-2">
-              <div className="flex h-14 w-14 items-center justify-center rounded-full border border-line font-mono text-sm text-saffron transition group-hover:border-saffron">{m.i}</div>
-              <h3 className="mt-8 font-display text-3xl">{m.n}</h3>
-              <div className="label mt-2">{m.r}</div>
-              <p className="mt-5 text-sm leading-relaxed text-dim">{m.f}</p>
+        <PageHead
+          index="§ 09"
+          kicker="Team"
+          title={
+            <>
+              Built &amp; <em className="text-saffron">engineered.</em>
+            </>
+          }
+        />
+        <div className="grid gap-10 lg:grid-cols-[220px_1fr] lg:gap-6">
+          <div className="label pt-2">Author</div>
+          <div className="flex flex-wrap items-center justify-between gap-6 rounded-2xl border border-line bg-ink-2 p-8 md:p-9">
+            <div>
+              <h2 className="font-display text-4xl md:text-5xl">Shaik Shaheeq</h2>
+              <div className="mt-2 font-mono text-xs uppercase tracking-[0.16em] text-dim">
+                B.Tech · IIIT Kottayam
+              </div>
             </div>
-          ))}
+            <a
+              href="https://github.com/shaheeq27/Meridian"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-2 rounded-full border border-line bg-ink px-4 py-2 font-mono text-xs text-paper transition hover:border-saffron/60 hover:text-saffron"
+            >
+              <span>github.com/shaheeq27/Meridian</span>
+              <span aria-hidden="true">↗</span>
+            </a>
+          </div>
         </div>
         <div className="mt-24 grid gap-10 lg:grid-cols-[220px_1fr] lg:gap-6">
           <div className="label pt-2">Technology stack</div>
           <div>
             {STACK.map(([k, v]) => (
-              <div key={k} className="grid gap-2 border-t border-line py-5 md:grid-cols-[240px_1fr]">
-                <span className="text-lg">{k}</span><span className="font-mono text-sm text-dim">{v}</span>
+              <div
+                key={k}
+                className="grid gap-2 border-t border-line py-5 last:border-b md:grid-cols-[240px_1fr]"
+              >
+                <span className="text-lg">{k}</span>
+                <span className="font-mono text-sm text-dim">{v}</span>
               </div>
             ))}
           </div>
@@ -88,22 +92,22 @@ export function Contact() {
   return (
     <div className="px-5 py-24 md:px-10 lg:py-28">
       <div className="mx-auto max-w-[1320px]">
-        <PageHead index="§ 10" kicker="Contact & FAQ" title={<>Let's make forecasts<br /><em>people can act on.</em></>} lede="Request a pilot for your region, access to the API, or a walkthrough of the system." />
+        <PageHead index="§ 10" kicker="Contact & FAQ" title={<>Let's make forecasts<br /><em>people can act on.</em></>} lede="Share feedback on Meridian, explore the multi-model forecast API, or connect via GitHub." />
         <div className="grid gap-6 lg:grid-cols-[1.2fr_1fr]">
           <div className="rounded-2xl border border-line bg-ink-2 p-7 md:p-10">
             {sent ? (
               <div className="flex h-full min-h-[360px] flex-col items-start justify-center">
                 <div className="flex h-12 w-12 items-center justify-center rounded-full bg-saffron text-ink">✓</div>
                 <h3 className="mt-6 font-display text-4xl">Thank you, {form.name.split(' ')[0]}.</h3>
-                <p className="mt-3 max-w-sm text-dim">We'll reply to {form.email} within two working days.</p>
+                <p className="mt-3 max-w-sm text-dim">Your note was previewed locally. For questions or feedback about Meridian, reach out on GitHub.</p>
                 <button onClick={() => { setSent(false); setForm({ ...form, msg: '' }) }} className="mt-8 text-sm text-saffron underline underline-offset-4">Send another message</button>
               </div>
             ) : (
               <form onSubmit={submit} noValidate className="grid gap-5 sm:grid-cols-2">
                 {(['name', 'email'] as const).map((k) => (
                   <label key={k} className="block">
-                    <span className="label mb-2 block">{k === 'name' ? 'Full name' : 'Work email'}</span>
-                    <input type={k === 'email' ? 'email' : 'text'} value={form[k]} onChange={(e) => setForm({ ...form, [k]: e.target.value })} placeholder={k === 'name' ? 'Ananya Rao' : 'you@organisation.gov.in'} className={field} aria-invalid={!!err[k]} />
+                    <span className="label mb-2 block">{k === 'name' ? 'Full name' : 'Email'}</span>
+                    <input type={k === 'email' ? 'email' : 'text'} value={form[k]} onChange={(e) => setForm({ ...form, [k]: e.target.value })} placeholder={k === 'name' ? 'Ananya Rao' : 'you@example.com'} className={field} aria-invalid={!!err[k]} />
                     {err[k] && <span className="mt-1.5 block text-xs text-storm">{err[k]}</span>}
                   </label>
                 ))}
@@ -117,7 +121,7 @@ export function Contact() {
                 </label>
                 <label className="block sm:col-span-2">
                   <span className="label mb-2 block">Message</span>
-                  <textarea rows={5} value={form.msg} onChange={(e) => setForm({ ...form, msg: e.target.value })} placeholder="We'd like to pilot blended rainfall guidance for…" className={`${field} resize-none`} aria-invalid={!!err.msg} />
+                  <textarea rows={5} value={form.msg} onChange={(e) => setForm({ ...form, msg: e.target.value })} placeholder="Share thoughts on Meridian's forecasts, verification, or API…" className={`${field} resize-none`} aria-invalid={!!err.msg} />
                   {err.msg && <span className="mt-1.5 block text-xs text-storm">{err.msg}</span>}
                 </label>
                 <button className="rounded-full bg-paper px-6 py-3 text-sm font-medium text-ink transition hover:bg-saffron sm:col-span-2 sm:justify-self-start">Send message →</button>
@@ -125,9 +129,31 @@ export function Contact() {
             )}
           </div>
           <div className="grid gap-px overflow-hidden rounded-2xl border border-line bg-line">
-            {[['Email', 'hello@meridian-forecast.in'], ['Coverage', 'All Indian districts'], ['Theme', 'Disaster Management'], ['Response time', 'Within 2 working days']].map(([k, v]) => (
-              <div key={k} className="bg-ink p-6"><div className="label">{k}</div><div className="mt-2 text-lg">{v}</div></div>
-            ))}
+            <div className="bg-ink p-6">
+              <div className="label">Creator</div>
+              <div className="mt-2 text-lg">Shaik Shaheeq · IIIT Kottayam</div>
+            </div>
+            <div className="bg-ink p-6">
+              <div className="label">Source repository</div>
+              <div className="mt-2 text-lg">
+                <a
+                  href="https://github.com/shaheeq27/Meridian"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="underline decoration-line underline-offset-4 transition hover:text-saffron"
+                >
+                  github.com/shaheeq27/Meridian ↗
+                </a>
+              </div>
+            </div>
+            <div className="bg-ink p-6">
+              <div className="label">Coverage</div>
+              <div className="mt-2 text-lg">All Indian districts &amp; global coordinates</div>
+            </div>
+            <div className="bg-ink p-6">
+              <div className="label">Verification baseline</div>
+              <div className="mt-2 text-lg">2026 ERA5 across 5 Indian cities</div>
+            </div>
           </div>
         </div>
         <div className="mt-24 grid gap-10 lg:grid-cols-[220px_1fr] lg:gap-6">
@@ -177,7 +203,7 @@ export function PagerFooter({ route }: { route: string }) {
             <div className="font-display text-4xl italic">Meridian</div>
             <p className="mt-3 max-w-xs text-sm text-dim">Hybrid AI–NWP multi-model forecast blending for a safer, more resilient India.</p>
           </div>
-          {[['Product', ['overview', 'live', 'system', 'weighting']], ['Evidence', ['verification', 'applications', 'viability', 'impact']], ['Company', ['team', 'contact']]].map(([g, ids]) => (
+          {[['Product', ['overview', 'live', 'system', 'weighting']], ['Evidence', ['verification', 'applications', 'viability', 'impact']], ['Project', ['team', 'contact']]].map(([g, ids]) => (
             <div key={g as string}>
               <div className="label mb-4">{g as string}</div>
               <ul className="space-y-2 text-sm">
@@ -187,7 +213,7 @@ export function PagerFooter({ route }: { route: string }) {
           ))}
         </div>
         <div className="flex flex-wrap justify-between gap-4 border-t border-line py-6 font-mono text-[11px] text-faint">
-          <span>© {year} Meridian · Sensor Vision</span>
+          <span>© {year} Meridian · Shaik Shaheeq</span>
           <span>Forecast data: Open-Meteo (CC BY 4.0) · Imagery: Unsplash</span>
         </div>
       </div>

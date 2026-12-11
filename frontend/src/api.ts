@@ -40,10 +40,29 @@ export const FORECAST_METHOD_OPTIONS: {
   id: ForecastBlendingMethod
   shortLabel: string
   label: string
+  shortDesc: string
 }[] = [
-  { id: 'consensus_mad_baseline', shortLabel: 'Consensus MAD', label: 'Consensus MAD Baseline' },
-  { id: 'adaptive_simplex_ml', shortLabel: 'Adaptive ML', label: 'Adaptive Simplex ML' },
-  { id: 'hist_gbr_ml', shortLabel: 'Hist GBR', label: 'Hist GBR ML' },
+  {
+    id: 'adaptive_simplex_ml',
+    shortLabel: 'Smart ML',
+    label: 'Smart ML',
+    shortDesc:
+      'Best accuracy — uses weights learned from 2026 Indian weather by region and lead day (Adaptive Simplex ML).',
+  },
+  {
+    id: 'consensus_mad_baseline',
+    shortLabel: 'Consensus',
+    label: 'Consensus',
+    shortDesc:
+      'Middle-ground baseline — blends models that agree closely today and down-weights outliers (MAD Consensus).',
+  },
+  {
+    id: 'hist_gbr_ml',
+    shortLabel: 'Tree AI',
+    label: 'Tree AI',
+    shortDesc:
+      'Experimental decision-tree model — predicts directly from all 6 forecasts without fixed percentage weights (HistGBR).',
+  },
 ]
 
 export const METHOD_LABELS: Record<BenchmarkMethodId, { short: string; full: string }> = {

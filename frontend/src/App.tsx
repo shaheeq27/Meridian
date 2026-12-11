@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useId, useMemo, useState } from 'react'
 import { Analysis } from './Analysis'
 import { Contact, NotFound, PagerFooter, Team } from './Pages'
 import { Sidebar, useRoute } from './Sidebar'
@@ -8,12 +8,15 @@ import {
   LIVE_MODELS,
   METHOD_LABELS,
   VARS,
+  fetchGeocode,
   fetchLiveForecast,
   fetchMLBenchmark,
   fetchUncertaintyCalibration,
   fetchVerificationSummary,
   type ForecastApiResponse,
+  type LiveModelId,
   type MLBenchmarkResponse,
+  type Place,
   type UncertaintyCalibrationResponse,
   type VarKey,
   type VerificationSummaryResponse,
@@ -119,14 +122,191 @@ function Section({
   )
 }
 
-function Console() {
-  const [sid, setSid] = useState<'GAU' | 'BOM' | 'MAA' | 'DEL' | 'BBI'>('GAU')
-  const [varKey, setVarKey] = useState<'temp' | 'rain'>('temp')
-  const station = BENCHMARK_STATIONS.find((x) => x.id === sid)!
-  const { data, status, error } = useAsyncQuery<ForecastApiResponse>(
-    (signal) => fetchLiveForecast(station.latitude, station.longitude, 'adaptive_simplex_ml', 7, signal),
-    `${station.id}`
+type ConsoleCity = {
+  id: string
+  name: string
+  subtitle: string
+  latitude: number
+  longitude: number
+}
+
+const CONSOLE_CITIES_KEY = 'meridian.overview.cities.v1'
+const CONSOLE_ACTIVE_CITY_KEY = 'meridian.overview.activeCityId.v1'
+const MAX_CONSOLE_CITIES = 6
+
+const DEFAULT_CONSOLE_CITIES: ConsoleCity[] = BENCHMARK_STATIONS.map((s) => ({
+  id: s.id,
+  name: s.city,
+  subtitle: s.region,
+  latitude: s.latitude,
+  longitude: s.longitude,
+}))
+
+function isValidConsoleCity(item: unknown): item is ConsoleCity {
+  if (typeof item !== 'object' || item === null) return false
+  const c = item as Record<string, unknown>
+  return (
+    typeof c.id === 'string' &&
+    c.id.trim().length > 0 &&
+    typeof c.name === 'string' &&
+    c.name.trim().length > 0 &&
+    typeof c.subtitle === 'string' &&
+    typeof c.latitude === 'number' &&
+    Number.isFinite(c.latitude) &&
+    c.latitude >= -90 &&
+    c.latitude <= 90 &&
+    typeof c.longitude === 'number' &&
+    Number.isFinite(c.longitude) &&
+    c.longitude >= -180 &&
+    c.longitude <= 180
   )
+}
+
+function loadStoredConsoleCities(): ConsoleCity[] {
+  try {
+    const raw = window.localStorage.getItem(CONSOLE_CITIES_KEY)
+    if (!raw) return DEFAULT_CONSOLE_CITIES
+    const parsed: unknown = JSON.parse(raw)
+    if (!Array.isArray(parsed)) return DEFAULT_CONSOLE_CITIES
+    const valid = parsed.filter(isValidConsoleCity).slice(0, MAX_CONSOLE_CITIES)
+    return valid.length > 0 ? valid : DEFAULT_CONSOLE_CITIES
+  } catch {
+    return DEFAULT_CONSOLE_CITIES
+  }
+}
+
+function loadStoredActiveCityId(cities: ConsoleCity[]): string {
+  try {
+    const saved = window.localStorage.getItem(CONSOLE_ACTIVE_CITY_KEY)
+    if (saved && cities.some((c) => c.id === saved)) return saved
+  } catch {
+    // Ignore storage read errors in restricted contexts.
+  }
+  return cities[0].id
+}
+
+function formatPlaceSubtitle(place: Place): string {
+  const parts = [place.admin1, place.country].filter((p): p is string => Boolean(p && p.trim()))
+  return parts.join(', ') || `${place.latitude.toFixed(2)}°, ${place.longitude.toFixed(2)}°`
+}
+
+function isDuplicateCity(existing: ConsoleCity[], candidate: Place): boolean {
+  const normName = candidate.name.trim().toLowerCase()
+  const latKey = candidate.latitude.toFixed(2)
+  const lonKey = candidate.longitude.toFixed(2)
+  return existing.some(
+    (c) =>
+      c.name.trim().toLowerCase() === normName ||
+      (c.latitude.toFixed(2) === latKey && c.longitude.toFixed(2) === lonKey)
+  )
+}
+
+function Console() {
+  const [cities, setCities] = useState<ConsoleCity[]>(() => loadStoredConsoleCities())
+  const [activeCityId, setActiveCityId] = useState<string>(() =>
+    loadStoredActiveCityId(loadStoredConsoleCities())
+  )
+  const [varKey, setVarKey] = useState<'temp' | 'rain'>('temp')
+  const [editing, setEditing] = useState(false)
+  const [searchQuery, setSearchQuery] = useState('')
+  const [hits, setHits] = useState<Place[]>([])
+  const [searchNotice, setSearchNotice] = useState<string | null>(null)
+  const searchInputId = useId()
+
+  const activeCity = cities.find((c) => c.id === activeCityId) ?? cities[0]
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(CONSOLE_CITIES_KEY, JSON.stringify(cities))
+    } catch {
+      // Ignore storage write errors in restricted contexts.
+    }
+  }, [cities])
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(CONSOLE_ACTIVE_CITY_KEY, activeCity.id)
+    } catch {
+      // Ignore storage write errors in restricted contexts.
+    }
+  }, [activeCity.id])
+
+  useEffect(() => {
+    if (!editing || searchQuery.trim().length < 2) {
+      setHits([])
+      return
+    }
+    const controller = new AbortController()
+    const timer = setTimeout(() => {
+      fetchGeocode(searchQuery, controller.signal)
+        .then((res) => setHits((res.results ?? []).slice(0, 6)))
+        .catch(() => {
+          if (!controller.signal.aborted) setHits([])
+        })
+    }, 250)
+    return () => {
+      clearTimeout(timer)
+      controller.abort()
+    }
+  }, [editing, searchQuery])
+
+  const { data, status, error } = useAsyncQuery<ForecastApiResponse>(
+    (signal) =>
+      fetchLiveForecast(activeCity.latitude, activeCity.longitude, 'adaptive_simplex_ml', 7, signal),
+    `${activeCity.id}:${activeCity.latitude.toFixed(3)},${activeCity.longitude.toFixed(3)}`
+  )
+
+  const addPlace = (place: Place) => {
+    if (cities.length >= MAX_CONSOLE_CITIES) {
+      setSearchNotice(`Maximum ${MAX_CONSOLE_CITIES} cities saved. Remove one to add another.`)
+      return
+    }
+    if (isDuplicateCity(cities, place)) {
+      setSearchNotice(`${place.name} is already in your city list.`)
+      return
+    }
+    const baseId = `custom:${place.latitude.toFixed(2)},${place.longitude.toFixed(2)}`
+    const uniqueId = cities.some((c) => c.id === baseId) ? `${baseId}:${Date.now()}` : baseId
+    const nextCity: ConsoleCity = {
+      id: uniqueId,
+      name: place.name.trim(),
+      subtitle: formatPlaceSubtitle(place),
+      latitude: place.latitude,
+      longitude: place.longitude,
+    }
+    setCities((prev) => [...prev, nextCity])
+    setActiveCityId(nextCity.id)
+    setSearchQuery('')
+    setHits([])
+    setSearchNotice(null)
+  }
+
+  const setHomeCity = (cityId: string) => {
+    setCities((prev) => {
+      const target = prev.find((c) => c.id === cityId)
+      if (!target) return prev
+      return [target, ...prev.filter((c) => c.id !== cityId)]
+    })
+    setActiveCityId(cityId)
+  }
+
+  const removeCity = (cityId: string) => {
+    if (cities.length <= 1) return
+    const next = cities.filter((c) => c.id !== cityId)
+    setCities(next)
+    if (activeCityId === cityId) {
+      setActiveCityId(next[0].id)
+    }
+    setSearchNotice(null)
+  }
+
+  const resetDefaultCities = () => {
+    setCities(DEFAULT_CONSOLE_CITIES)
+    setActiveCityId(DEFAULT_CONSOLE_CITIES[0].id)
+    setSearchQuery('')
+    setHits([])
+    setSearchNotice(null)
+  }
 
   const varForecast = data?.variables[varKey]
   const day0 = varForecast?.blended[0]
@@ -147,8 +327,9 @@ function Console() {
     return { color: 'var(--color-leaf)', label: 'Below IMD threshold' }
   }, [data])
 
-  const decimals = varKey === 'rain' ? 1 : 1
+  const decimals = 1
   const unit = VARS[varKey].unit
+  const atLimit = cities.length >= MAX_CONSOLE_CITIES
 
   return (
     <div className="animate-rise relative overflow-hidden rounded-[22px] border border-line bg-ink-2/85 backdrop-blur-xl [animation-delay:250ms]">
@@ -177,30 +358,152 @@ function Console() {
         </div>
       </div>
 
-      <div className="flex gap-1 overflow-x-auto px-3 pt-3 [scrollbar-width:none]">
-        {BENCHMARK_STATIONS.map((x) => (
+      <div className="flex flex-wrap gap-1.5 px-4 pt-3">
+        {cities.map((c) => (
           <button
             type="button"
-            key={x.id}
-            aria-pressed={x.id === sid}
-            onClick={() => setSid(x.id)}
-            className={`shrink-0 rounded-full px-3 py-1 font-mono text-[11px] tracking-wider transition ${
-              x.id === sid ? 'bg-paper text-ink' : 'text-dim hover:text-paper'
+            key={c.id}
+            aria-pressed={c.id === activeCity.id}
+            onClick={() => setActiveCityId(c.id)}
+            className={`rounded-full px-3 py-1 font-mono text-[11px] tracking-wide transition ${
+              c.id === activeCity.id ? 'bg-paper text-ink' : 'text-dim hover:text-paper'
             }`}
           >
-            {x.id}
+            {c.name}
           </button>
         ))}
       </div>
 
-      {status === 'error' ? (
+      {editing ? (
+        <div className="px-5 pt-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="label">
+              Personal cities · {cities.length}/{MAX_CONSOLE_CITIES}
+            </span>
+            <div className="flex items-center gap-3 font-mono text-[11px]">
+              <button
+                type="button"
+                onClick={resetDefaultCities}
+                className="text-dim underline decoration-line underline-offset-4 transition hover:text-paper"
+              >
+                Reset defaults
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setEditing(false)
+                  setSearchQuery('')
+                  setHits([])
+                  setSearchNotice(null)
+                }}
+                className="rounded-full border border-line px-3 py-1 text-paper transition hover:border-paper/40"
+              >
+                Done
+              </button>
+            </div>
+          </div>
+
+          <div className="relative mt-4">
+            <label htmlFor={searchInputId} className="sr-only">
+              Search and add a city
+            </label>
+            <input
+              id={searchInputId}
+              value={searchQuery}
+              disabled={atLimit}
+              onChange={(e) => {
+                setSearchQuery(e.target.value)
+                setSearchNotice(null)
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.keyCode !== 229) {
+                  e.preventDefault()
+                  const firstValid = hits.find((h) => !isDuplicateCity(cities, h))
+                  if (firstValid) addPlace(firstValid)
+                }
+              }}
+              placeholder={
+                atLimit
+                  ? 'Maximum 6 saved cities reached'
+                  : 'Search and add a city (e.g. Kottayam, Tirupati)…'
+              }
+              autoComplete="off"
+              className="w-full rounded-full border border-paper/20 bg-transparent px-4 py-2 text-xs text-paper outline-none transition placeholder:text-faint focus:border-saffron disabled:cursor-not-allowed disabled:opacity-50"
+            />
+            {hits.length > 0 && !atLimit && (
+              <ul className="mt-2 max-h-44 overflow-y-auto rounded-2xl border border-line bg-ink-3 shadow-xl">
+                {hits.map((h, idx) => {
+                  const dup = isDuplicateCity(cities, h)
+                  return (
+                    <li key={`${h.latitude}-${h.longitude}-${idx}`} className="border-b border-line last:border-b-0">
+                      <button
+                        type="button"
+                        disabled={dup}
+                        onClick={() => addPlace(h)}
+                        className="flex w-full items-center justify-between gap-3 px-4 py-2 text-left text-xs transition hover:bg-paper/5 disabled:cursor-not-allowed disabled:opacity-45"
+                      >
+                        <span className="truncate text-paper">
+                          {h.name}
+                          <span className="text-dim">{h.admin1 ? `, ${h.admin1}` : ''}</span>
+                        </span>
+                        <span className="shrink-0 font-mono text-[10px] text-faint">
+                          {dup ? 'Added' : h.country ?? ''}
+                        </span>
+                      </button>
+                    </li>
+                  )
+                })}
+              </ul>
+            )}
+            {searchNotice && <p className="mt-2 text-xs text-saffron">{searchNotice}</p>}
+          </div>
+
+          <ul className="mt-4 divide-y divide-line rounded-xl border border-line bg-ink/35">
+            {cities.map((c, idx) => (
+              <li key={c.id} className="flex items-center justify-between gap-3 px-3.5 py-2.5 text-xs">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <span className="truncate font-medium text-paper">{c.name}</span>
+                    {idx === 0 && (
+                      <span className="rounded-full border border-line px-2 py-0.5 font-mono text-[10px] uppercase tracking-wider text-tide">
+                        Home
+                      </span>
+                    )}
+                  </div>
+                  <div className="truncate text-[11px] text-faint">{c.subtitle}</div>
+                </div>
+                <div className="flex shrink-0 items-center gap-2 font-mono text-[11px]">
+                  {idx > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setHomeCity(c.id)}
+                      className="text-dim underline decoration-line underline-offset-4 transition hover:text-paper"
+                    >
+                      Set home
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={cities.length <= 1}
+                    aria-label={`Remove ${c.name}`}
+                    onClick={() => removeCity(c.id)}
+                    className="rounded-full border border-line px-2 py-0.5 text-dim transition hover:border-paper/40 hover:text-paper disabled:cursor-not-allowed disabled:opacity-35"
+                  >
+                    ×
+                  </button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : status === 'error' ? (
         <div className="px-5 py-16 text-center text-sm text-dim">{error}</div>
       ) : (
         <div className={status === 'loading' && !data ? 'opacity-50' : ''}>
           <div className="grid grid-cols-[1fr_auto] items-end gap-4 px-5 pt-6">
             <div>
               <div className="text-sm text-dim">
-                {station.city} · {station.region}
+                {activeCity.name} · {activeCity.subtitle}
               </div>
               <div className="mt-1 flex items-baseline gap-2">
                 <span className="font-display text-7xl leading-none tabular-nums">
@@ -254,21 +557,38 @@ function Console() {
               )
             })}
           </div>
-
-          <div className="mt-6 flex items-center justify-between border-t border-line px-5 py-4">
-            <div className="flex items-center gap-2.5 text-sm">
-              <span
-                className="h-2.5 w-2.5 rounded-sm"
-                style={{ background: day0Alerts?.color ?? 'var(--faint)' }}
-              />
-              {day0Alerts?.label ?? 'Fetching forecast…'}
-            </div>
-            <span className="font-mono text-[11px] text-faint">
-              {data?.dates[0] ?? station.macroRegion}
-            </span>
-          </div>
         </div>
       )}
+
+      <div className="mt-6 flex items-center justify-between gap-3 border-t border-line px-5 py-4">
+        <div className="flex items-center gap-2.5 text-sm">
+          <span
+            className="h-2.5 w-2.5 rounded-sm"
+            style={{ background: day0Alerts?.color ?? 'var(--faint)' }}
+          />
+          {day0Alerts?.label ?? (status === 'error' ? 'Forecast unavailable' : 'Fetching forecast…')}
+        </div>
+        <div className="flex items-center gap-3 font-mono text-[11px] text-faint">
+          <span>{data?.dates[0] ?? activeCity.subtitle}</span>
+          <button
+            type="button"
+            aria-expanded={editing}
+            onClick={() => {
+              setEditing((prev) => !prev)
+              setSearchQuery('')
+              setHits([])
+              setSearchNotice(null)
+            }}
+            className={`rounded-full border px-3 py-1 font-mono text-[11px] transition ${
+              editing
+                ? 'border-paper bg-paper text-ink'
+                : 'border-saffron/45 bg-saffron/10 text-saffron hover:border-saffron hover:bg-saffron/15'
+            }`}
+          >
+            {editing ? 'Done' : 'Edit list'}
+          </button>
+        </div>
+      </div>
     </div>
   )
 }
@@ -442,6 +762,61 @@ function Problem() {
   )
 }
 
+type ModelExplainerEntry = {
+  typeLabel: 'Physics' | 'AI / ML'
+  origin: string
+  whatItDoes: string
+  whyHere: string
+}
+
+const SIX_MODEL_EXPLAINERS: Record<LiveModelId, ModelExplainerEntry> = {
+  ecmwf_ifs025: {
+    typeLabel: 'Physics',
+    origin: 'Europe · ECMWF',
+    whatItDoes:
+      "The world's benchmark physics simulator—solves real equations of air, heat, and moisture across the atmosphere.",
+    whyHere:
+      "Acts as Meridian's reliable anchor, especially for short-range (Days 0–1) temperature and wind.",
+  },
+  ecmwf_aifs025_single: {
+    typeLabel: 'AI / ML',
+    origin: 'Europe · ECMWF',
+    whatItDoes:
+      'Trained on decades of past global weather instead of running slow physics equations step by step.',
+    whyHere:
+      "Strongest at 4–6 day outlooks and heavy monsoon rainfall—outperforming classical physics models during India's 2026 monsoon.",
+  },
+  gfs_seamless: {
+    typeLabel: 'Physics',
+    origin: 'United States · NOAA',
+    whatItDoes: "America's flagship open global physics model, refreshed four times every day.",
+    whyHere:
+      'Prevents Europe-only bias by adding an independent US atmospheric setup and data-assimilation system.',
+  },
+  icon_seamless: {
+    typeLabel: 'Physics',
+    origin: 'Germany · DWD',
+    whatItDoes:
+      'Uses a triangular mesh across the globe instead of a standard square grid, capturing sharp vertical air motion cleanly.',
+    whyHere: 'Adds strong day-to-day temperature and post-monsoon stability.',
+  },
+  ukmo_seamless: {
+    typeLabel: 'Physics',
+    origin: 'United Kingdom · Met Office',
+    whatItDoes:
+      "Uses the Unified Model physics core—the same modeling family adapted by India's NCMRWF (NCUM).",
+    whyHere:
+      "Brings sharp coastal wind and tropical dynamics; Meridian's weighting reins in its occasional heavy-rain spikes.",
+  },
+  jma_seamless: {
+    typeLabel: 'Physics',
+    origin: 'Japan · JMA',
+    whatItDoes:
+      'Built with decades of focus on Asian monsoons, humid maritime air, and tropical cyclones.',
+    whyHere: 'Adds an Asian-basin perspective alongside European and American models.',
+  },
+}
+
 function Flow() {
   const [a, setA] = useState(2)
   const f = FLOW[a]
@@ -500,6 +875,75 @@ function Flow() {
           ))}
         </ul>
       </div>
+
+      <div className="mt-16 border-t border-line pt-14 md:mt-20 md:pt-16">
+        <div className="label">The six sources</div>
+        <h3 className="mt-4 font-display text-[clamp(2rem,3.8vw,3.1rem)] leading-[1.02] tracking-[-0.01em]">
+          Meet the six weather models.
+        </h3>
+        <p className="mt-4 max-w-2xl text-[15px] leading-relaxed text-dim">
+          Meridian combines five physics models—which simulate Earth&apos;s atmosphere using real
+          physics equations—with one AI model that learns patterns from decades of past weather,
+          because agencies in Europe, the United States, Germany, the United Kingdom, and Japan
+          each see India&apos;s weather differently.
+        </p>
+
+        <div className="mt-10 grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+          {LIVE_MODELS.map((model) => {
+            const info = SIX_MODEL_EXPLAINERS[model.id]
+            const isAI = info.typeLabel === 'AI / ML'
+            return (
+              <article
+                key={model.id}
+                className="flex flex-col justify-between gap-5 rounded-2xl border border-line bg-ink-2 p-6"
+              >
+                <div>
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex items-center gap-2.5">
+                      <span
+                        className="h-2.5 w-2.5 shrink-0 rounded-full"
+                        style={{ background: model.color }}
+                      />
+                      <h4 className="text-base font-medium tracking-tight text-paper">
+                        {model.name}
+                      </h4>
+                    </div>
+                    <span
+                      className={`shrink-0 rounded-full border px-2.5 py-0.5 font-mono text-[10px] uppercase tracking-wider ${
+                        isAI
+                          ? 'border-tide/40 bg-tide/10 text-tide'
+                          : 'border-line text-dim'
+                      }`}
+                    >
+                      {info.typeLabel}
+                    </span>
+                  </div>
+                  <div className="mt-1.5 font-mono text-xs text-faint">{info.origin}</div>
+
+                  <div className="mt-5 space-y-3.5 text-sm leading-relaxed">
+                    <div>
+                      <div className="font-mono text-[10px] uppercase tracking-[0.16em] text-faint">
+                        What it does
+                      </div>
+                      <p className="mt-1 text-paper/90">{info.whatItDoes}</p>
+                    </div>
+                    <div>
+                      <div className="font-mono text-[10px] uppercase tracking-[0.16em] text-faint">
+                        Why it&apos;s here
+                      </div>
+                      <p className="mt-1 text-dim">{info.whyHere}</p>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="border-t border-line pt-3 font-mono text-[11px] text-faint">
+                  {model.id}
+                </div>
+              </article>
+            )
+          })}
+        </div>
+      </div>
     </Section>
   )
 }
@@ -518,6 +962,63 @@ const LEAD_BUCKET_OPTS = [
   { id: '2-3', label: '2–3 d (48–72 h)' },
   { id: '4-6', label: '4–6 d (96–144 h)' },
 ]
+
+const LEAD_PLAIN_LABELS: Record<string, string> = {
+  '0-1': 'today & tomorrow',
+  '2-3': '2–3 days ahead',
+  '4-6': '4–6 days ahead',
+}
+
+const BIAS_ADJECTIVES: Record<VarKey, { tooLow: string; tooHigh: string }> = {
+  rain: { tooLow: 'dry', tooHigh: 'wet' },
+  temp: { tooLow: 'cool', tooHigh: 'warm' },
+  wind: { tooLow: 'calm', tooHigh: 'windy' },
+}
+
+function buildPlainEnglishReadout(
+  varKey: VarKey,
+  region: string,
+  leadBucket: string,
+  entry: { weights: Record<string, number>; bias: number; sample_count: number }
+): string {
+  const unit = VARS[varKey].unit
+  const varName = VARS[varKey].label.toLowerCase()
+  const horizonPhrase = region === 'Global' ? 'across all forecast days' : LEAD_PLAIN_LABELS[leadBucket] ?? `${leadBucket} d`
+  const regionPhrase =
+    region === 'Global' ? 'across all five Indian benchmark cities' : `in ${region}`
+
+  const ranked = LIVE_MODELS.map((m) => ({
+    name: m.name,
+    pct: (entry.weights[m.id] ?? 0) * 100,
+  })).sort((a, b) => b.pct - a.pct)
+
+  const top1 = ranked[0]
+  const top2 = ranked[1]
+  const pct1 = top1.pct.toFixed(1)
+  const pct2 = top2.pct.toFixed(1)
+  const sumPct = (top1.pct + top2.pct).toFixed(1)
+
+  const weightPhrase =
+    top1.pct >= 75
+      ? `relies almost entirely on ${top1.name} (${pct1}%)`
+      : `relies mostly on ${top1.name} (${pct1}%) and ${top2.name} (${pct2}%), giving them ${sumPct}% of the final vote`
+
+  let biasPhrase: string
+  if (Math.abs(entry.bias) < 0.05) {
+    biasPhrase =
+      'with virtually no bias adjustment because the blended models were already well-centered here'
+  } else {
+    const absBias = Math.abs(entry.bias).toFixed(2)
+    const { tooLow, tooHigh } = BIAS_ADJECTIVES[varKey]
+    if (entry.bias > 0) {
+      biasPhrase = `then nudges the result up by +${absBias} ${unit} because the combined models historically ran slightly too ${tooLow} here`
+    } else {
+      biasPhrase = `then nudges the result down by -${absBias} ${unit} because the combined models historically ran slightly too ${tooHigh} here`
+    }
+  }
+
+  return `For ${varName} forecasts ${horizonPhrase} ${regionPhrase}, Meridian ${weightPhrase}, ${biasPhrase} (learned from ${entry.sample_count.toLocaleString()} past forecast checks in 2026).`
+}
 
 function Engine() {
   const [varKey, setVarKey] = useState<VarKey>('temp')
@@ -549,6 +1050,13 @@ function Engine() {
   const topIdx = maxW > 0 ? weights.indexOf(maxW) : 0
   const top = LIVE_MODELS[topIdx]
   const unit = VARS[varKey].unit
+  const plainEnglishSummary = entry
+    ? buildPlainEnglishReadout(varKey, region, leadBucket, entry)
+    : null
+  const activeSliceTag =
+    region === 'Global'
+      ? `${VARS[varKey].label} · Global · All leads`
+      : `${VARS[varKey].label} · ${region} · ${leadBucket.replace('-', '–')} d`
 
   return (
     <Section
@@ -683,6 +1191,54 @@ function Engine() {
           )}
         </div>
       </div>
+
+      <div className="mt-6 rounded-2xl border border-line bg-ink p-7 md:p-8">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="label text-saffron">In plain English</span>
+          <span className="rounded-full border border-line px-3 py-0.5 font-mono text-[11px] text-dim">
+            {activeSliceTag}
+          </span>
+        </div>
+        {plainEnglishSummary ? (
+          <p className="mt-4 max-w-4xl text-[15px] leading-relaxed text-paper/90 md:text-base">
+            {plainEnglishSummary}
+          </p>
+        ) : status === 'error' ? (
+          <p className="mt-4 text-sm text-dim">
+            Live explanation unavailable until the weighting benchmark loads cleanly.
+          </p>
+        ) : (
+          <p className="mt-4 font-mono text-xs text-faint">Translating learned weights…</p>
+        )}
+      </div>
+
+      <div className="mt-6 grid gap-px overflow-hidden rounded-2xl border border-line bg-line md:grid-cols-3">
+        {[
+          [
+            '01',
+            'What the percentages mean',
+            'All six models always split 100% of the final vote. Models that matched real 2026 Indian weather more closely earn a larger slice of the bar; less accurate ones automatically get less say.',
+          ],
+          [
+            '02',
+            'What the + / − adjustment does',
+            'Even strong weather models can consistently run a bit too cool, too dry, or too windy in certain Indian regions. That small offset gently corrects the systematic drift.',
+          ],
+          [
+            '03',
+            'Why days ahead change the mix',
+            'Short-range forecasts (today & tomorrow) often favor traditional physics models like ECMWF IFS, while 4–6 day outlooks often lean more on AI (ECMWF AIFS) as fine-scale physics becomes harder to predict.',
+          ],
+        ].map(([num, heading, body]) => (
+          <div key={num} className="bg-ink p-7">
+            <div className="label">
+              <span className="mr-2 text-tide">{num}</span>
+              <span>{heading}</span>
+            </div>
+            <p className="mt-3 text-sm leading-relaxed text-dim">{body}</p>
+          </div>
+        ))}
+      </div>
     </Section>
   )
 }
@@ -699,6 +1255,101 @@ const SHORT_FORECASTER_LABELS: Record<string, string> = {
   jma_seamless: 'JMA',
   equal_weight_ensemble: 'Equal',
   consensus_mad_baseline: 'MAD',
+}
+
+function buildVerificationPlainEnglish(
+  varKey: VarKey,
+  metric: VerifyMetric,
+  season: string,
+  summary: VerificationSummaryResponse | null,
+  activeMLVar: MLBenchmarkResponse['variables'][VarKey] | undefined,
+  activeUncVar: UncertaintyCalibrationResponse['variables'][VarKey] | undefined
+): string | null {
+  if (!summary) return null
+
+  const unit = VARS[varKey].unit
+  const varLabel = VARS[varKey].label.toLowerCase()
+  const seasonPhrase = season === 'All' ? 'across all seasons' : `during the ${season} season`
+
+  const pickVal = (row: VerificationSummaryResponse['forecasters'][number]) =>
+    metric === 'RMSE' ? row.rmse : metric === 'MAE' ? row.mae : row.mbe
+  const distScore = (v: number) => (metric === 'Bias' ? Math.abs(v) : v)
+
+  const validModels = summary.forecasters.filter(
+    (f) => f.kind === 'model' && pickVal(f) != null
+  )
+  const ensembles = summary.forecasters.filter(
+    (f) => f.kind !== 'model' && pickVal(f) != null
+  )
+
+  if (summary.sample_count === 0 || validModels.length === 0 || ensembles.length === 0) {
+    return `No matched 2026 ${varLabel} forecasts are available ${seasonPhrase} yet (${summary.sample_count.toLocaleString()} rows in archive).`
+  }
+
+  const bestModel = [...validModels].sort(
+    (a, b) => distScore(pickVal(a)!) - distScore(pickVal(b)!)
+  )[0]
+  const madRow = ensembles.find((f) => f.forecaster_id === 'consensus_mad_baseline')
+  const eqRow = ensembles.find((f) => f.forecaster_id === 'equal_weight_ensemble')
+  const bestEnsemble =
+    madRow && eqRow
+      ? distScore(pickVal(eqRow)!) < distScore(pickVal(madRow)!)
+        ? eqRow
+        : madRow
+      : madRow ?? eqRow ?? ensembles[0]
+
+  const bestModelVal = pickVal(bestModel)!
+  const bestEnsVal = pickVal(bestEnsemble)!
+  const scope = `${summary.sample_count.toLocaleString()} past 2026 ${varLabel} forecasts ${seasonPhrase}`
+
+  let sentence1: string
+  if (metric === 'Bias') {
+    const { tooLow, tooHigh } = BIAS_ADJECTIVES[varKey]
+    const describeLean = (val: number) => {
+      if (Math.abs(val) < 0.005) return `almost centered (0.00 ${unit})`
+      const sign = val >= 0 ? '+' : ''
+      const dir = val > 0 ? `too ${tooHigh}` : `too ${tooLow}`
+      return `${sign}${val.toFixed(2)} ${unit} (${dir})`
+    }
+    sentence1 = `Across ${scope}, measuring average lean (Bias — how much forecasts ran too high or too low), ${bestEnsemble.forecaster_name} leans ${describeLean(bestEnsVal)} versus ${describeLean(bestModelVal)} for ${bestModel.forecaster_name}.`
+  } else {
+    const metricPhrase =
+      metric === 'RMSE'
+        ? 'typical error score (RMSE, where big misses count extra)'
+        : 'average miss (MAE)'
+    sentence1 = `Across ${scope}, the ${metricPhrase} for ${bestEnsemble.forecaster_name} is ${bestEnsVal.toFixed(2)} ${unit} compared with ${bestModelVal.toFixed(2)} ${unit} for the top individual model (${bestModel.forecaster_name}).`
+  }
+
+  const simOOS = activeMLVar?.overall.find((r) => r.method === 'adaptive_simplex_ml')
+  const madOOS = activeMLVar?.overall.find((r) => r.method === 'consensus_mad_baseline')
+  const useMae = metric === 'MAE'
+  const oosMetricLabel = useMae ? 'MAE' : 'RMSE'
+  const simScore = useMae ? simOOS?.mae : simOOS?.rmse
+  const madScore = useMae ? madOOS?.mae : madOOS?.rmse
+  const simUnc = activeUncVar?.methods?.adaptive_simplex_ml?.overall
+
+  if (
+    activeMLVar &&
+    simScore != null &&
+    madScore != null &&
+    madScore > 0 &&
+    simUnc?.coverage_80 != null &&
+    simUnc?.mean_width_80 != null
+  ) {
+    const improvementPct = ((madScore - simScore) / madScore) * 100
+    const mlComparison =
+      improvementPct > 0.05
+        ? `cuts out-of-sample ${oosMetricLabel} by ${improvementPct.toFixed(1)}% vs Consensus MAD (${simScore.toFixed(2)} vs ${madScore.toFixed(2)} ${unit})`
+        : improvementPct < -0.05
+          ? `scores ${simScore.toFixed(2)} vs ${madScore.toFixed(2)} ${unit} for Consensus MAD on ${oosMetricLabel}`
+          : `matches Consensus MAD out-of-sample ${oosMetricLabel} (${simScore.toFixed(2)} ${unit})`
+    const cov80 = (simUnc.coverage_80 * 100).toFixed(1)
+    const width80 = simUnc.mean_width_80.toFixed(1)
+    const sentence2 = `On ${activeMLVar.out_of_sample_samples.toLocaleString()} unseen out-of-sample rows, Adaptive ML (Smart ML) ${mlComparison}, while its calibrated "Likely range" catches real weather ${cov80}% of the time within an average width of ${width80} ${unit}.`
+    return `${sentence1} ${sentence2}`
+  }
+
+  return sentence1
 }
 
 function Verify() {
@@ -796,6 +1447,27 @@ function Verify() {
   }, [activeMLVar, summary, metric, isBias, varKey])
 
   const H = 260
+  const matchingSummary =
+    summary &&
+    summary.variable.id === varKey &&
+    (season === 'All' ? summary.filters.season == null : summary.filters.season === season)
+      ? summary
+      : null
+  const verifyPlainEnglish = useMemo(
+    () =>
+      buildVerificationPlainEnglish(
+        varKey,
+        metric,
+        season,
+        matchingSummary,
+        activeMLVar,
+        activeUncVar
+      ),
+    [varKey, metric, season, matchingSummary, activeMLVar, activeUncVar]
+  )
+  const verifySliceTag = `${VARS[varKey].label} · ${metric} · ${
+    season === 'All' ? 'All seasons' : season
+  }`
 
   return (
     <Section
@@ -1180,6 +1852,59 @@ function Verify() {
             <div className="py-10 text-sm text-dim">Loading calibration metrics…</div>
           )}
         </div>
+      </div>
+
+      <div className="mt-6 rounded-2xl border border-line bg-ink-2/60 p-7 md:p-8">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="label text-saffron">In plain English</span>
+          <span className="rounded-full border border-line px-3 py-0.5 font-mono text-[11px] text-dim">
+            {verifySliceTag}
+          </span>
+        </div>
+        {verifyPlainEnglish ? (
+          <p className="mt-4 max-w-4xl text-[15px] leading-relaxed text-paper/90 md:text-base">
+            {verifyPlainEnglish}
+          </p>
+        ) : summaryState.status === 'error' ? (
+          <p className="mt-4 text-sm text-dim">
+            Plain-English summary unavailable until verification metrics load cleanly.
+          </p>
+        ) : (
+          <p className="mt-4 font-mono text-xs text-faint">Translating verification scores…</p>
+        )}
+      </div>
+
+      <div className="mt-6 grid grid-cols-1 gap-px overflow-hidden rounded-2xl border border-line bg-line md:grid-cols-2 lg:grid-cols-4">
+        {[
+          [
+            '01',
+            'RMSE, MAE & Bias',
+            'MAE is the average miss across all days. RMSE weights large misses extra so big errors stand out. Bias shows whether forecasts lean consistently too high (+) or too low (−), where 0 is best.',
+          ],
+          [
+            '02',
+            'Checked against reality (ERA5)',
+            'Every past forecast is graded against ERA5, a verified weather record of what actually occurred across five Indian cities; shorter bars mean more accurate predictions.',
+          ],
+          [
+            '03',
+            'Walk-forward OOS & 7-day purge',
+            'The AI trains only on past dates, skips a 7-day buffer so no future weather can leak in across the split, and is scored strictly on unseen days.',
+          ],
+          [
+            '04',
+            'Coverage, Width & Pinball80',
+            '80% and 95% coverage check whether Meridian\'s "Likely range" actually catches real weather 80% or 95% of the time. W shows how narrow the range stays, and Pinball80 grades that balance (lower is better).',
+          ],
+        ].map(([num, heading, body]) => (
+          <div key={num} className="bg-ink-2 p-6 md:p-7">
+            <div className="label">
+              <span className="mr-2 text-tide">{num}</span>
+              <span>{heading}</span>
+            </div>
+            <p className="mt-3 text-sm leading-relaxed text-dim">{body}</p>
+          </div>
+        ))}
       </div>
     </Section>
   )

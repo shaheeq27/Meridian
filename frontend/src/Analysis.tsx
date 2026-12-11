@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useId, useMemo, useState } from 'react'
 import {
   ApiHttpError,
   BENCHMARK_STATIONS,
@@ -190,7 +190,9 @@ export function Analysis() {
   const [place, setPlace] = useState<Place>(PRESETS[0])
   const [q, setQ] = useState('')
   const [hits, setHits] = useState<Place[]>([])
-  const [method, setMethod] = useState<ForecastBlendingMethod>('consensus_mad_baseline')
+  const [method, setMethod] = useState<ForecastBlendingMethod>('adaptive_simplex_ml')
+  const [modesOpen, setModesOpen] = useState(false)
+  const modesPanelId = useId()
   const [data, setData] = useState<ForecastApiResponse | null>(null)
   const [state, setState] = useState<'loading' | 'ok' | 'error'>('loading')
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
@@ -332,21 +334,25 @@ export function Analysis() {
         .join(', ')
     : 'None'
 
+  const activeModeOption =
+    FORECAST_METHOD_OPTIONS.find((opt) => opt.id === (data?.blending_method ?? method)) ??
+    FORECAST_METHOD_OPTIONS[0]
+
   const weightPanelTitle =
     data?.blending_method === 'adaptive_simplex_ml'
-      ? 'Learned ML weights'
+      ? 'Smart ML · Learned weights'
       : data?.blending_method === 'hist_gbr_ml'
-        ? 'Model sensitivity'
-        : 'Consensus weights'
+        ? 'Tree AI · Model sensitivity'
+        : 'Consensus · Weights'
 
   const weightPanelNote =
     maxWeight <= 0
       ? 'Weights unavailable: fewer than two models reported overlapping days.'
       : data?.blending_method === 'adaptive_simplex_ml'
-        ? `Simplex ML weights fitted by region and lead bucket on 2026 ERA5 verification; ${LIVE_MODELS[top].name} leads for ${VARS[v].label.toLowerCase()}.`
+        ? `${LIVE_MODELS[top].name} leads for ${VARS[v].label.toLowerCase()} in this region and forecast horizon.`
         : data?.blending_method === 'hist_gbr_ml'
-          ? 'HistGBR uses non-linear gradient-boosted trees rather than fixed linear weights; bars show permutation sensitivity across active inputs.'
-          : `${LIVE_MODELS[top].name} leads this week under the non-ML MAD consensus baseline (agreement with ensemble median + priors).`
+          ? 'Bars estimate marginal permutation sensitivity across the active input models.'
+          : `${LIVE_MODELS[top].name} leads this week based on agreement with the ensemble median.`
 
   return (
     <section id="live" className="border-t border-line px-5 py-24 md:px-10 lg:py-32">
@@ -426,22 +432,41 @@ export function Analysis() {
               </div>
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              <div
-                className="flex rounded-full border border-line p-1"
-                role="group"
-                aria-label="Blending method"
-              >
-                {FORECAST_METHOD_OPTIONS.map((opt) => (
-                  <button
-                    type="button"
-                    key={opt.id}
-                    onClick={() => setMethod(opt.id)}
-                    aria-pressed={opt.id === method}
-                    className={`rounded-full px-3.5 py-1.5 text-xs transition ${opt.id === method ? 'bg-paper text-ink' : 'text-dim hover:text-paper'}`}
-                  >
-                    {opt.shortLabel}
-                  </button>
-                ))}
+              <div className="flex items-center gap-1.5">
+                <div
+                  className="flex rounded-full border border-line p-1"
+                  role="group"
+                  aria-label="Forecast mode"
+                >
+                  {FORECAST_METHOD_OPTIONS.map((opt) => (
+                    <button
+                      type="button"
+                      key={opt.id}
+                      onClick={() => setMethod(opt.id)}
+                      aria-pressed={opt.id === method}
+                      title={opt.shortDesc}
+                      className={`rounded-full px-3.5 py-1.5 text-xs transition ${opt.id === method ? 'bg-paper text-ink' : 'text-dim hover:text-paper'}`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setModesOpen((open) => !open)}
+                  aria-expanded={modesOpen}
+                  aria-controls={modesPanelId}
+                  aria-label="About forecast modes"
+                  title="About forecast modes"
+                  className={`flex h-7 items-center gap-1.5 rounded-full border px-2.5 font-mono text-[11px] transition ${
+                    modesOpen
+                      ? 'border-saffron/60 bg-saffron/10 text-saffron'
+                      : 'border-line text-dim hover:border-paper/30 hover:text-paper'
+                  }`}
+                >
+                  <span aria-hidden="true">?</span>
+                  <span className="hidden sm:inline">About modes</span>
+                </button>
               </div>
               <div
                 className="flex rounded-full border border-line p-1"
@@ -462,6 +487,29 @@ export function Analysis() {
               </div>
             </div>
           </div>
+
+          {modesOpen && (
+            <div
+              id={modesPanelId}
+              className="grid gap-4 border-b border-line bg-ink/40 px-6 py-4 md:grid-cols-3 md:px-8"
+            >
+              {FORECAST_METHOD_OPTIONS.map((opt) => (
+                <div key={opt.id} className="text-xs leading-relaxed">
+                  <div className="flex items-center gap-2">
+                    <span
+                      className={`font-medium ${
+                        opt.id === method ? 'text-saffron' : 'text-paper'
+                      }`}
+                    >
+                      {opt.label}
+                    </span>
+                    <span className="font-mono text-[10px] text-faint">{opt.id}</span>
+                  </div>
+                  <p className="mt-1 text-dim">{opt.shortDesc}</p>
+                </div>
+              ))}
+            </div>
+          )}
 
           {state === 'error' && (
             <div className="px-8 py-24 text-center text-dim">
@@ -523,9 +571,12 @@ export function Analysis() {
                         Model spread
                       </span>
                       {hasConformal && (
-                        <span className="flex items-center gap-2">
+                        <span
+                          className="flex items-center gap-2"
+                          title="Calibrated via split-conformal quantiles"
+                        >
                           <span className="h-3 w-5 rounded-sm bg-tide/25" />
-                          80% / 95% Conformal
+                          Likely range (80% / 95%)
                         </span>
                       )}
                     </span>
@@ -577,10 +628,13 @@ export function Analysis() {
                             </td>
                           ))}
                         </tr>
-                        <tr className="border-t border-line/60 text-tide">
+                        <tr
+                          className="border-t border-line/60 text-tide"
+                          title="Calibrated via split-conformal quantiles"
+                        >
                           <th scope="row" className="py-2 text-left font-normal">
-                            <div>80% CI</div>
-                            <div className="text-[10px] text-tide/70">95% CI</div>
+                            <div>Likely range (80%)</div>
+                            <div className="text-[10px] text-tide/70">95% range</div>
                           </th>
                           {cur.blended.map((s, d) => (
                             <td key={d} className="py-2 text-right tabular-nums">
@@ -603,6 +657,11 @@ export function Analysis() {
                         </tr>
                       </tbody>
                     </table>
+                    {hasConformal && (
+                      <p className="mt-2.5 text-[11px] text-faint">
+                        Shaded &ldquo;Likely range&rdquo; bands are calibrated via split-conformal quantiles (80% and 95% out-of-sample coverage).
+                      </p>
+                    )}
                   </div>
                 </div>
 
@@ -612,10 +671,13 @@ export function Analysis() {
                     <p className="text-[15px] leading-relaxed text-paper/85">{insights.summary}</p>
                   </div>
                   <div className="border-b border-line p-6 md:p-8">
-                    <div className="label mb-4 flex justify-between">
+                    <div className="label mb-1.5 flex justify-between">
                       <span>{weightPanelTitle}</span>
                       <span>{VARS[v].label}</span>
                     </div>
+                    <p className="mb-4 text-xs leading-relaxed text-dim">
+                      {activeModeOption.shortDesc}
+                    </p>
                     <div className="space-y-3">
                       {LIVE_MODELS.map((m, i) => (
                         <div key={m.id} className="grid grid-cols-[96px_1fr_44px] items-center gap-3 text-xs">

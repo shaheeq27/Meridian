@@ -9,8 +9,8 @@ export const PAGES = [
   { id: 'applications', label: 'Applications', group: 'Evidence' },
   { id: 'viability', label: 'Feasibility', group: 'Evidence' },
   { id: 'impact', label: 'Impact', group: 'Evidence' },
-  { id: 'team', label: 'Team', group: 'Company' },
-  { id: 'contact', label: 'Contact & FAQ', group: 'Company' },
+  { id: 'team', label: 'Team', group: 'Project' },
+  { id: 'contact', label: 'Contact & FAQ', group: 'Project' },
 ] as const
 
 export type PageId = (typeof PAGES)[number]['id']
@@ -89,7 +89,7 @@ const Brand = ({ compact = false }: { compact?: boolean }) => (
     {!compact && (
       <div className="leading-none">
         <div className="font-display text-[1.6rem] italic">Meridian</div>
-        <div className="label mt-1 !text-[9px]">by Sensor Vision</div>
+        <div className="label mt-1 !text-[9px]">Weather intelligence</div>
       </div>
     )}
   </a>
