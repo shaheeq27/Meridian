@@ -11,6 +11,7 @@ from app.data.database import (
     create_async_engine_from_url,
     create_session_factory,
     get_db_session,
+    normalize_asyncpg_url,
 )
 from app.main import app, create_app, get_forecast_cache, get_geocode_cache, get_http_client
 
@@ -242,3 +243,34 @@ def test_health_ready_connected_with_test_db() -> None:
         assert body["status"] == "ready"
         assert body["database"] == "connected"
         assert all(val is True for val in body["artifacts"].values())
+
+
+@pytest.mark.no_db
+def test_normalize_asyncpg_url_variants() -> None:
+    # 1. Neon connection string with postgresql://, sslmode=require, and channel_binding=require
+    neon_url = "postgresql://user:pass@ep-xyz.neon.tech/neondb?sslmode=require&channel_binding=require"
+    normalized_neon, neon_args = normalize_asyncpg_url(neon_url)
+    assert normalized_neon == "postgresql+asyncpg://user:pass@ep-xyz.neon.tech/neondb"
+    assert neon_args == {"ssl": "require"}
+    neon_engine = create_async_engine_from_url(neon_url)
+    assert neon_engine.url.drivername == "postgresql+asyncpg"
+
+    # 2. Render connection string with postgres:// scheme
+    render_url = "postgres://user:pass@dpg-xyz/meridian"
+    normalized_render, render_args = normalize_asyncpg_url(render_url)
+    assert normalized_render == "postgresql+asyncpg://user:pass@dpg-xyz/meridian"
+    assert render_args == {}
+    render_engine = create_async_engine_from_url(render_url)
+    assert render_engine.url.drivername == "postgresql+asyncpg"
+
+    # 3. sslmode=disable strips query param without forcing SSL and preserves unrelated params
+    disabled_url = "postgresql://postgres@127.0.0.1:5433/meridian?sslmode=disable&application_name=meridian"
+    normalized_disabled, disabled_args = normalize_asyncpg_url(disabled_url)
+    assert normalized_disabled == "postgresql+asyncpg://postgres@127.0.0.1:5433/meridian?application_name=meridian"
+    assert disabled_args == {}
+
+    # 4. Local asyncpg URL passes through unchanged
+    local_url = "postgresql+asyncpg://postgres@127.0.0.1:5433/meridian"
+    normalized_local, local_args = normalize_asyncpg_url(local_url)
+    assert normalized_local == local_url
+    assert local_args == {}

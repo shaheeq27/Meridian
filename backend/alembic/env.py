@@ -32,7 +32,9 @@ def _get_database_url() -> str:
 
 def run_migrations_offline() -> None:
     """Run migrations in 'offline' mode."""
-    url = _get_database_url()
+    from app.data.database import normalize_asyncpg_url
+
+    url, _ = normalize_asyncpg_url(_get_database_url())
     context.configure(
         url=url,
         target_metadata=target_metadata,
@@ -53,13 +55,21 @@ def do_run_migrations(connection: Connection) -> None:
 
 async def run_async_migrations() -> None:
     """Create an async Engine and execute migrations inside a sync adapter."""
+    from app.data.database import normalize_asyncpg_url
+
+    normalized_url, connect_args = normalize_asyncpg_url(_get_database_url())
     section = dict(config.get_section(config.config_ini_section, {}))
-    section["sqlalchemy.url"] = _get_database_url()
+    section["sqlalchemy.url"] = normalized_url
+
+    engine_kwargs: dict[str, object] = {}
+    if connect_args:
+        engine_kwargs["connect_args"] = connect_args
 
     connectable = async_engine_from_config(
         section,
         prefix="sqlalchemy.",
         poolclass=pool.NullPool,
+        **engine_kwargs,
     )
 
     async with connectable.connect() as connection:

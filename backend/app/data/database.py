@@ -17,9 +17,42 @@ from app.core.config import get_settings
 _T = TypeVar("_T")
 
 
+def normalize_asyncpg_url(url: str) -> tuple[str, dict[str, object]]:
+    """Normalize PostgreSQL URLs and SSL query parameters for SQLAlchemy + asyncpg."""
+    from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+
+    split = urlsplit(url)
+    scheme = "postgresql+asyncpg" if split.scheme in {"postgres", "postgresql"} else split.scheme
+
+    connect_args: dict[str, object] = {}
+    if split.query:
+        kept_params: list[tuple[str, str]] = []
+        for key, value in parse_qsl(split.query, keep_blank_values=True):
+            lower_key = key.lower()
+            if lower_key == "channel_binding":
+                continue
+            if lower_key == "sslmode":
+                mode = value.strip().lower()
+                if mode in {"verify-ca", "verify-full"}:
+                    connect_args["ssl"] = True
+                elif mode in {"require", "prefer"}:
+                    connect_args["ssl"] = "require"
+                continue
+            kept_params.append((key, value))
+        query = urlencode(kept_params)
+    else:
+        query = ""
+
+    normalized_url = urlunsplit((scheme, split.netloc, split.path, query, split.fragment))
+    return normalized_url, connect_args
+
+
 def create_async_engine_from_url(database_url: str) -> AsyncEngine:
     """Create an async SQLAlchemy engine configured for PostgreSQL via asyncpg."""
-    return create_async_engine(database_url, pool_pre_ping=True)
+    normalized_url, connect_args = normalize_asyncpg_url(database_url)
+    if connect_args:
+        return create_async_engine(normalized_url, pool_pre_ping=True, connect_args=connect_args)
+    return create_async_engine(normalized_url, pool_pre_ping=True)
 
 
 def create_session_factory(engine: AsyncEngine) -> async_sessionmaker[AsyncSession]:

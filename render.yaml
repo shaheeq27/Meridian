@@ -4,6 +4,7 @@ services:
     runtime: docker
     rootDir: backend
     dockerfilePath: ./Dockerfile
+    preDeployCommand: alembic upgrade head
     plan: free
     healthCheckPath: /health
     envVars:
